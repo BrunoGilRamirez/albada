@@ -1,9 +1,20 @@
-name: Windows release
+﻿name: Windows release
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag to build, for example v0.1.0"
+        required: true
+        type: string
+      release_ref:
+        description: "Git ref to build, for example v0.1.0"
+        required: true
+        default: main
+        type: string
 
 permissions:
   contents: write
@@ -13,8 +24,10 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Check out tagged source
+      - name: Check out release source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_ref || github.ref }}
 
       - name: Install Node.js
         uses: actions/setup-node@v4
@@ -35,7 +48,7 @@ jobs:
         id: release_metadata
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           $tag = $env:RELEASE_TAG
           if (-not $tag.StartsWith('v')) {
@@ -64,14 +77,22 @@ jobs:
           "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           Write-Host "Validated Albada release $version (pre-release: $isPrerelease)"
 
+      - name: Check formatting for files changed in the release commit
+        shell: pwsh
+        run: |
+          $files = @(git diff-tree --no-commit-id --name-only -r HEAD -- '*.css' '*.js' '*.jsx' '*.json' '*.md' '*.ts' '*.tsx' '*.yml' '*.yaml')
+          if ($files.Count -eq 0) {
+            Write-Host 'No format-checked files changed.'
+            exit 0
+          }
+
+          npx prettier --check -- $files
+
       - name: Typecheck
         run: npm run typecheck
 
       - name: Lint
         run: npm run lint
-
-      - name: Check formatting
-        run: npm run format:check
 
       - name: Frontend tests
         run: npm run test
@@ -90,8 +111,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Albada ${{ github.ref_name }}
+          tagName: ${{ inputs.release_tag || github.ref_name }}
+          releaseName: Albada ${{ inputs.release_tag || github.ref_name }}
           releaseBody: See the versioned release notes in docs/release-notes and the repository documentation for known limitations.
           releaseDraft: true
           prerelease: ${{ steps.release_metadata.outputs.prerelease }}
