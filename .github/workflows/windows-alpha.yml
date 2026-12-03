@@ -1,4 +1,4 @@
-name: Windows alpha
+name: Windows release
 
 on:
   push:
@@ -31,6 +31,39 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Validate release tag and application version
+        id: release_metadata
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          if (-not $tag.StartsWith('v')) {
+            throw "Release tags must start with v, received: $tag"
+          }
+
+          $version = $tag.Substring(1)
+          if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$') {
+            throw "Release tag is not a valid SemVer version, received: $version"
+          }
+
+          $packageVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+
+          if ($packageVersion -ne $version) {
+            throw "package.json declares $packageVersion but the tag declares $version"
+          }
+
+          if ($tauriVersion -ne $version) {
+            throw "src-tauri/tauri.conf.json declares $tauriVersion but the tag declares $version"
+          }
+
+          $major = [int]($version.Split('.')[0])
+          $isPrerelease = ($major -eq 0) -or ($version.Contains('-'))
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          Write-Host "Validated Albada release $version (pre-release: $isPrerelease)"
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -59,6 +92,6 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Albada ${{ github.ref_name }}
-          releaseBody: See the release notes in the repository for the verified alpha baseline and known limitations.
+          releaseBody: See the versioned release notes in docs/release-notes and the repository documentation for known limitations.
           releaseDraft: true
-          prerelease: true
+          prerelease: ${{ steps.release_metadata.outputs.prerelease }}

@@ -68,6 +68,32 @@ contribution.
   honestly.
 - Do not modify personal records or commit changes unless explicitly requested.
 
+## Branching and Release Rules
+
+- Follow [`docs/branching.md`](docs/branching.md) for repository work. Use
+  short-lived `feature/*`, `fix/*`, or `docs/*` branches for coherent changes
+  and Pull Requests into `main` unless a small documentation change is
+  explicitly handled directly on `main`.
+- A push or merge is not a release. Do not create a release merely because a
+  commit reached `main`.
+- Follow [`docs/versioning.md`](docs/versioning.md) when selecting a version:
+  use `PATCH` for compatible bug fixes and `MINOR` for coherent user-facing
+  features or behavior changes while Albada remains below `1.0.0`.
+- When changing the application version, keep `package.json`,
+  `src-tauri/tauri.conf.json`, and the matching release notes synchronized.
+  Do not confuse application versions with SQLite migration numbers.
+- Follow [`docs/releasing.md`](docs/releasing.md) for public releases. Create
+  an annotated `vMAJOR.MINOR.PATCH` tag from the intended final `main` commit;
+  do not reuse, move, force-update, or delete a tag attached to a published
+  release.
+- Treat GitHub Releases and their installer assets as immutable public output.
+  If a published release is wrong, fix the source and publish a new version
+  instead of rewriting the old tag or release.
+- Do not publish or modify a GitHub Release, create a public tag, or trigger a
+  distribution workflow unless the user explicitly requests that release
+  action. Agents may prepare version bumps, release notes, and commands for
+  review when the user has not authorized publication.
+
 ## Recommended Agent Skills
 
 The creator's current environment uses skills for React best practices,

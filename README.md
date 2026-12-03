@@ -62,7 +62,11 @@ React UI -> typed Tauri command boundary -> Rust domain and repositories -> SQLi
   tests.
 
 See [`docs/architecture.md`](./docs/architecture.md) for the data-boundary
-overview and [`docs/setup.md`](./docs/setup.md) for build instructions.
+overview and [`docs/setup.md`](./docs/setup.md) for build instructions. Release
+planning and repository workflow are documented in
+[`docs/versioning.md`](./docs/versioning.md),
+[`docs/branching.md`](./docs/branching.md), and
+[`docs/releasing.md`](./docs/releasing.md).
 
 ## AI-Assisted Development
 

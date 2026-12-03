@@ -90,6 +90,11 @@ personal material to issues or pull requests (see
 
 ## Before You Open a PR
 
+Use the short-lived branch workflow in
+[`docs/branching.md`](./docs/branching.md). A push or merge is not a release;
+version tags and GitHub Releases follow the process in
+[`docs/releasing.md`](./docs/releasing.md).
+
 Run the quality gates that CI mirrors:
 
 ```sh
