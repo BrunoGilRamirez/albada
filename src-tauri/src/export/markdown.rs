@@ -679,13 +679,11 @@ mod tests {
             &resolved,
         )
         .expect("generate exact Markdown export");
-        assert_eq!(
-            markdown,
-            format!(
-                "{}\n\n",
-                include_str!("../../fixtures/legacy/expected-journal-export.md").trim_end()
-            )
-        );
+        // Git may materialize this synthetic fixture with CRLF on Windows;
+        // the exporter deliberately emits platform-independent LF Markdown.
+        let expected =
+            include_str!("../../fixtures/legacy/expected-journal-export.md").replace("\r\n", "\n");
+        assert_eq!(markdown, format!("{}\n\n", expected.trim_end()));
         assert!(!markdown.contains("Not selected"));
         assert!(!markdown.contains("therapy"));
     }
