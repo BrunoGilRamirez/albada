@@ -93,10 +93,12 @@ npm run test:e2e
   `cargo build`, so an installed application does not depend on the build
   machine's source paths.
 - `src-tauri/migrations/archive/` keeps the pre-release history (originals
-  `001–042`) for reference only; archived files are never applied. A public
-  database is always created fresh from the baseline — there is no supported
-  upgrade path from private development or pre-alpha databases or their
-  backups (see `SECURITY.md`).
+  `001–042`) for reference only; archived files are never applied. The
+  consolidated pre-alpha database is the one supported compatibility bridge:
+  Albada verifies its schema, repairs the one known pre-release variant, and
+  adopts it by rewriting only migration metadata while preserving user
+  records. Other private, unknown, or future databases and their backups have
+  no supported upgrade path (see `SECURITY.md`).
 - Log file: `albada.log` in the same app-data directory. It records database
   failures, command-level begin/success/failure lines, and panic backtraces.
   Logs stay on the local machine; there is no telemetry. Log output is also

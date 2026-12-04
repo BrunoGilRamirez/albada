@@ -45,12 +45,13 @@ Albada 0.1.0 is an alpha distributed on a **best-effort basis**:
 - **Unsigned installers.** Alpha builds are not code-signed, so Windows may
   show an untrusted-publisher/SmartScreen warning. Install only builds obtained
   from this repository's Releases page.
-- **Clean-start boundary at 0.1.0 (pre-release line).** The canonical public
-  `0.1.0` baseline will not open or upgrade databases or backups created by
-  private development / pre-alpha builds of Albada, unless a separately
-  approved migration bridge is offered later. Start the public alpha with a
-  clean database, and do not restore a private or pre-release backup into the
-  public snapshot.
+- **Consolidated database boundary at 0.1.0 (pre-release line).** The public
+  `0.1.0` build accepts the known consolidated pre-alpha database only when
+  its complete schema matches the canonical baseline or the one known
+  pre-release schema variant. On first open, it applies the bounded repair and
+  rewrites only migration metadata, preserving user records. Unknown private
+  or future databases and their backups remain unsupported; make a backup
+  before upgrading and do not rely on this bridge for unrelated databases.
 - **No auto-update.** Each version is installed manually.
 - **Upgrades between public releases are forward-only.** A fresh public
   installation builds the complete schema from the canonical

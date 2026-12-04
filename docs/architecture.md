@@ -47,11 +47,14 @@ React UI -> typed Tauri command boundary -> Rust domain / repositories -> SQLite
 - Policy: after public release the sequence is forward-only. A migration that
   has been applied to a public database is never rewritten; schema changes are
   new numbered files only.
-- There is no upgrade bridge from private development or pre-alpha databases
-  into this lineage; a public installation starts from a clean database (see
-  `SECURITY.md`). Historical backfills, migration hooks, and repair passes
-  from the pre-release history are intentionally not runtime upgrade support
-  here.
+- The one supported boundary exception is the consolidated pre-alpha database:
+  on first open, Albada accepts the known `001–042` migration history only
+  after verifying that its schema is either the canonical baseline or the one
+  known pre-release schema variant. It applies the bounded schema repair, then
+  adopts the database into the public lineage by rewriting only `_migrations`;
+  user records are preserved. Unknown future databases remain rejected.
+  Historical backfills, migration hooks, and repair passes outside this
+  explicit bridge are not runtime upgrade support.
 - Seeding stays application behavior, not migration backfill: the default
   workspace and lock-screen-safe reminder rules are created lazily through
   normal app paths, and block-recurrence lifecycle intervals are written

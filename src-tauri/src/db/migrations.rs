@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS _migrations (
 );
 "#;
 
+/// Number of migrations in the private/pre-alpha lineage that was consolidated
+/// into the public canonical baseline.
+const LEGACY_LINEAGE_MIGRATION_COUNT: usize = 42;
+
 /// Return the latest ordered migration version supported by this application.
 pub fn migration_head() -> Result<i64, AppError> {
     Ok(migration_files()?
@@ -54,21 +58,197 @@ fn migration_files() -> Result<Vec<(i64, &'static str, &'static str)>, AppError>
     Ok(files)
 }
 
+/// Return the recorded migration history without reading application data.
+fn recorded_migrations(conn: &Connection) -> Result<Vec<(i64, String)>, AppError> {
+    if !table_exists(conn, "_migrations")? {
+        return Ok(Vec::new());
+    }
+
+    let mut stmt = conn.prepare("SELECT version, name FROM _migrations ORDER BY version")?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Snapshot schema objects while excluding SQLite's internal bookkeeping and
+/// Albada's migration metadata.
+fn schema_objects(conn: &Connection) -> Result<Vec<(String, String, String)>, AppError> {
+    let mut stmt = conn.prepare(
+        "SELECT type, name, sql FROM sqlite_master
+         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
+           AND name <> '_migrations'
+         ORDER BY type, name",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let sql: String = row.get(2)?;
+        Ok((row.get(0)?, row.get(1)?, sql.replace("\r\n", "\n")))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Return whether a table contains a named column.
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, AppError> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    for name in rows {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Return whether a column is declared NOT NULL.
+fn column_is_not_null(conn: &Connection, table: &str, column: &str) -> Result<bool, AppError> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(1)?, row.get::<_, i64>(3)?))
+    })?;
+    for row in rows {
+        let (name, not_null) = row?;
+        if name == column {
+            return Ok(not_null != 0);
+        }
+    }
+    Ok(false)
+}
+
+/// Check whether a database is the known pre-alpha database whose final
+/// schema was deliberately consolidated into the public baseline.
+///
+/// This checks metadata and schema only. It does not inspect or rewrite user
+/// records. The schema comparison prevents an unrelated future database from
+/// being accepted merely because it has a high migration number.
+fn is_compatible_legacy_database(conn: &Connection) -> Result<bool, AppError> {
+    let history = recorded_migrations(conn)?;
+    if history.len() != LEGACY_LINEAGE_MIGRATION_COUNT
+        || !history.iter().enumerate().all(|(index, (version, name))| {
+            *version == index as i64 + 1 && name.starts_with(&format!("{:03}_", index + 1))
+        })
+    {
+        return Ok(false);
+    }
+
+    let baseline = Connection::open_in_memory()?;
+    baseline.execute_batch(MIGRATIONS[0].1)?;
+    let actual_schema = schema_objects(conn)?;
+    let baseline_schema = schema_objects(&baseline)?;
+    if actual_schema == baseline_schema {
+        return Ok(true);
+    }
+
+    let object_names = |schema: &[(String, String, String)]| {
+        schema
+            .iter()
+            .map(|(object_type, name, _)| (object_type.clone(), name.clone()))
+            .collect::<HashSet<_>>()
+    };
+    if object_names(&actual_schema) != object_names(&baseline_schema) {
+        return Ok(false);
+    }
+
+    // A pre-release revision used the recurrence-level task column and had a
+    // stricter therapy-reference foreign key. This is the known schema variant
+    // used by the consolidated JOI-ProjectLife databases.
+    Ok(has_column(conn, "block_recurrences", "task_id")?
+        && column_is_not_null(conn, "therapy_task_references", "task_id")?)
+}
+
+/// Return whether a database records a migration newer than this binary.
+fn has_future_migration(conn: &Connection) -> Result<bool, AppError> {
+    let head = migration_head()?;
+    Ok(recorded_migrations(conn)?
+        .iter()
+        .any(|(version, _)| *version > head))
+}
+
+/// Adopt the known consolidated pre-alpha history into the public lineage.
+///
+/// Only the bounded legacy schema repair and `_migrations` metadata rewrite are
+/// performed. The operation is transactional and runs after compatibility has
+/// been verified.
+fn adopt_compatible_legacy_database(conn: &Connection) -> Result<bool, AppError> {
+    if !is_compatible_legacy_database(conn)? {
+        return Ok(false);
+    }
+
+    let tx = conn.unchecked_transaction()?;
+
+    if !has_column(&tx, "block_recurrence_versions", "task_id")? {
+        tx.execute(
+            "ALTER TABLE block_recurrence_versions
+             ADD COLUMN task_id TEXT REFERENCES tasks(id) ON DELETE RESTRICT",
+            [],
+        )?;
+    }
+
+    if has_column(&tx, "block_recurrences", "task_id")? {
+        // The historical task association must be copied into immutable
+        // version rows exactly once. Temporarily removing only this trigger
+        // keeps the repair transactional; the trigger is recreated before the
+        // transaction can commit.
+        tx.execute(
+            "DROP TRIGGER IF EXISTS block_recurrence_versions_immutable_update",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE block_recurrence_versions
+             SET task_id = (
+                 SELECT task_id FROM block_recurrences
+                 WHERE block_recurrences.id = block_recurrence_versions.recurrence_id
+             )
+             WHERE task_id IS NULL",
+            [],
+        )?;
+        tx.execute_batch(
+            "CREATE TRIGGER block_recurrence_versions_immutable_update
+             BEFORE UPDATE ON block_recurrence_versions
+             BEGIN
+                 SELECT RAISE(ABORT, 'block recurrence versions are immutable');
+             END;",
+        )?;
+    }
+
+    if column_is_not_null(&tx, "therapy_task_references", "task_id")? {
+        tx.execute_batch(
+            "CREATE TABLE therapy_task_references_new (
+                 id TEXT PRIMARY KEY,
+                 therapy_record_id TEXT NOT NULL REFERENCES therapy_records(id) ON DELETE CASCADE,
+                 task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+                 relation TEXT NOT NULL DEFAULT 'related_to',
+                 note_markdown TEXT,
+                 created_by TEXT NOT NULL DEFAULT 'user',
+                 created_at TEXT NOT NULL,
+                 removed_at TEXT
+             );
+             INSERT INTO therapy_task_references_new (
+                 id, therapy_record_id, task_id, relation, note_markdown,
+                 created_by, created_at, removed_at
+             )
+             SELECT id, therapy_record_id, task_id, relation, note_markdown,
+                    created_by, created_at, removed_at
+             FROM therapy_task_references;
+             DROP TABLE therapy_task_references;
+             ALTER TABLE therapy_task_references_new RENAME TO therapy_task_references;",
+        )?;
+    }
+
+    tx.execute("DELETE FROM _migrations", [])?;
+    tx.execute(
+        "INSERT INTO _migrations (version, name) VALUES (?1, ?2)",
+        params![1_i64, "001_initial_schema.sql"],
+    )?;
+    tx.commit()?;
+    log::info!("Adopted the compatible consolidated pre-alpha database lineage");
+    Ok(true)
+}
+
 /// Reject databases created by a newer application before changing the schema
 /// or connection settings.
 pub fn ensure_supported_version(conn: &Connection) -> Result<(), AppError> {
-    let head = migration_head()?;
-    if !table_exists(conn, "_migrations")? {
-        return Ok(());
-    }
-    let mut stmt = conn.prepare("SELECT version FROM _migrations")?;
-    let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
-    for version in rows {
-        if version? > head {
-            return Err(AppError::validation(
-                "This database was created by a newer application version and cannot be opened safely.",
-            ));
-        }
+    if has_future_migration(conn)? && !is_compatible_legacy_database(conn)? {
+        return Err(AppError::validation(
+            "This database was created by a newer application version and cannot be opened safely.",
+        ));
     }
     Ok(())
 }
@@ -78,6 +258,10 @@ pub fn ensure_supported_version(conn: &Connection) -> Result<(), AppError> {
 pub fn run_migrations(conn: &Connection) -> Result<(), AppError> {
     let files = migration_files()?;
     ensure_supported_version(conn)?;
+
+    if has_future_migration(conn)? {
+        adopt_compatible_legacy_database(conn)?;
+    }
 
     let mut applied = HashSet::new();
     if table_exists(conn, "_migrations")? {
@@ -129,25 +313,6 @@ pub fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<boo
 mod tests {
     use super::*;
     use std::path::PathBuf;
-
-    fn schema_objects(conn: &Connection) -> Vec<(String, String, String)> {
-        let mut stmt = conn
-            .prepare(
-                "SELECT type, name, sql FROM sqlite_master
-                 WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
-                   AND name <> '_migrations'
-                 ORDER BY type, name",
-            )
-            .expect("prepare schema snapshot");
-        let rows = stmt
-            .query_map([], |row| {
-                let sql: String = row.get(2)?;
-                Ok((row.get(0)?, row.get(1)?, sql.replace("\r\n", "\n")))
-            })
-            .expect("query schema snapshot");
-        rows.collect::<Result<_, _>>()
-            .expect("collect schema snapshot")
-    }
 
     #[test]
     fn runtime_head_is_one_canonical_migration() {
@@ -220,8 +385,8 @@ mod tests {
                 .expect("apply archived migration to empty in-memory database");
         }
         assert_eq!(
-            schema_objects(&baseline),
-            schema_objects(&historical),
+            schema_objects(&baseline).expect("snapshot baseline schema"),
+            schema_objects(&historical).expect("snapshot historical schema"),
             "baseline tables, columns, defaults, constraints, indexes, and triggers match archived history"
         );
 
@@ -243,9 +408,12 @@ mod tests {
         let conn = Connection::open_in_memory().expect("open in-memory database");
         crate::db::connection::configure(&conn).expect("configure in-memory database");
         run_migrations(&conn).expect("apply baseline first time");
-        let before = schema_objects(&conn);
+        let before = schema_objects(&conn).expect("snapshot schema before rerun");
         run_migrations(&conn).expect("apply baseline second time");
-        assert_eq!(schema_objects(&conn), before);
+        assert_eq!(
+            schema_objects(&conn).expect("snapshot schema after rerun"),
+            before
+        );
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM _migrations", [], |row| row.get(0))
             .expect("count migration markers");
@@ -291,6 +459,40 @@ mod tests {
         assert_eq!(table_count_after, table_count_before);
         assert_eq!(sentinel, "synthetic sentinel");
         assert!(!table_exists(&conn, "workspaces").expect("check no app schema"));
+    }
+
+    #[test]
+    fn compatible_consolidated_legacy_database_is_adopted_without_touching_records() {
+        let conn = Connection::open_in_memory().expect("open in-memory connection");
+        crate::db::connection::configure(&conn).expect("configure in-memory connection");
+        run_migrations(&conn).expect("apply canonical baseline");
+        conn.execute(
+            "INSERT INTO workspaces (id, name, created_at, updated_at)
+             VALUES ('w1', 'Synthetic workspace', '2026-01-01', '2026-01-01')",
+            [],
+        )
+        .expect("insert synthetic record");
+
+        for version in 2..=LEGACY_LINEAGE_MIGRATION_COUNT as i64 {
+            conn.execute(
+                "INSERT INTO _migrations (version, name) VALUES (?1, ?2)",
+                params![version, format!("{version:03}_legacy.sql")],
+            )
+            .expect("insert synthetic legacy marker");
+        }
+
+        run_migrations(&conn).expect("adopt compatible legacy database");
+
+        let migration_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM _migrations", [], |row| row.get(0))
+            .expect("count adopted migrations");
+        let workspace_name: String = conn
+            .query_row("SELECT name FROM workspaces WHERE id = 'w1'", [], |row| {
+                row.get(0)
+            })
+            .expect("read preserved record");
+        assert_eq!(migration_count, 1);
+        assert_eq!(workspace_name, "Synthetic workspace");
     }
 
     #[test]
