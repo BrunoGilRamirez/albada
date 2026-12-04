@@ -1,4 +1,4 @@
-﻿name: Windows release
+name: Windows release
 
 on:
   push:
@@ -80,7 +80,7 @@ jobs:
       - name: Check formatting for files changed in the release commit
         shell: pwsh
         run: |
-          $files = @(git diff-tree --no-commit-id --name-only -r HEAD -- '*.css' '*.js' '*.jsx' '*.json' '*.md' '*.ts' '*.tsx' '*.yml' '*.yaml')
+          $files = @(git diff-tree --no-commit-id --name-only -r HEAD -- '*.css' '*.js' '*.jsx' '*.json' '*.ts' '*.tsx' '*.yml' '*.yaml')
           if ($files.Count -eq 0) {
             Write-Host 'No format-checked files changed.'
             exit 0

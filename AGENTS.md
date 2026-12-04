@@ -27,7 +27,7 @@ contribution.
 - Tasks may be standalone, have at most one primary project owner and one
   parent, and must reject self-dependencies and parent/dependency cycles.
 - Progress is derived from eligible leaf tasks using effort points `1, 2, 3,
-  5, 8`; parents are never double-counted.
+5, 8`; parents are never double-counted.
 - `scheduled_date` is the intended work day. `deadline_at` is an optional
   limit. Neither implies an exact time, and overdue state is derived.
 - Sessions do not complete tasks. Missed work is not silently copied or

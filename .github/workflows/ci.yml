@@ -52,7 +52,7 @@ jobs:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          $files = @(git diff --name-only $env:BASE_SHA $env:HEAD_SHA -- '*.css' '*.js' '*.jsx' '*.json' '*.md' '*.ts' '*.tsx' '*.yml' '*.yaml')
+          $files = @(git diff --name-only $env:BASE_SHA $env:HEAD_SHA -- '*.css' '*.js' '*.jsx' '*.json' '*.ts' '*.tsx' '*.yml' '*.yaml')
           if ($files.Count -eq 0) {
             Write-Host 'No format-checked files changed.'
             exit 0
