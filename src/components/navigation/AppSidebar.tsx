@@ -34,11 +34,11 @@ function AppSidebar() {
       aria-label={t("shell.primaryNav")}
       className="joi-shell__sidebar relative w-56 shrink-0 gap-0 border-r 2xl:w-64"
     >
-      <div className="flex items-center justify-between gap-2 px-4 py-5">
+      <div className="joi-shell__sidebar-header flex items-center justify-between gap-2 px-4 py-5">
         <p className="text-sm font-semibold tracking-wide joi-text--muted">Albada</p>
         <NotificationBell />
       </div>
-      <ul className="flex flex-col gap-1 px-2">
+      <ul className="joi-shell__sidebar-links flex flex-col gap-1 px-2">
         {NAV_ITEMS.map((item) => (
           <li key={item.to}>
             <NavLink
@@ -52,7 +52,7 @@ function AppSidebar() {
             </NavLink>
           </li>
         ))}
-        <li className="flex flex-col gap-2 pt-4">
+        <li className="joi-shell__sidebar-theme flex flex-col gap-2 pt-4">
           <button
             onClick={toggle}
             aria-label={switchAria}
