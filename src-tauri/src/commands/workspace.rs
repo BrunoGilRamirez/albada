@@ -106,3 +106,53 @@ pub fn update_backup_reminder_preference(
         })
     )
 }
+
+#[tauri::command]
+pub fn get_writing_spelling_preference(
+    db: State<'_, Db>,
+    workspace_id: String,
+) -> Result<Option<settings::WritingSpellingPreference>, AppError> {
+    crate::id::parse_uuid(&workspace_id)?;
+    db.with_conn(|conn| settings::load_writing_spelling_preference(conn, &workspace_id))
+}
+
+#[tauri::command]
+pub async fn set_writing_spelling_preference(
+    db: State<'_, Db>,
+    workspace_id: String,
+    preference: settings::WritingSpellingPreference,
+) -> Result<settings::WritingSpellingPreference, AppError> {
+    crate::id::parse_uuid(&workspace_id)?;
+    let previous =
+        db.with_conn(|conn| settings::load_writing_spelling_preference(conn, &workspace_id))?;
+    let same_tags = previous.as_ref().is_some_and(|previous| {
+        let mut previous_tags = std::iter::once(previous.primary.as_str())
+            .chain(previous.additional.iter().map(String::as_str))
+            .map(str::to_ascii_lowercase)
+            .collect::<Vec<_>>();
+        let mut next_tags = std::iter::once(preference.primary.as_str())
+            .chain(preference.additional.iter().map(String::as_str))
+            .map(str::to_ascii_lowercase)
+            .collect::<Vec<_>>();
+        previous_tags.sort();
+        next_tags.sort();
+        previous_tags == next_tags
+    });
+    let require_installed_languages = preference.enabled || !same_tags;
+    let supported_languages = if require_installed_languages {
+        tauri::async_runtime::spawn_blocking(crate::spellcheck::supported_languages)
+            .await
+            .map_err(|_| AppError::io("Windows spellcheck worker failed."))??
+    } else {
+        Vec::new()
+    };
+    db.with_tx(|conn| {
+        settings::update_writing_spelling_preference(
+            conn,
+            &workspace_id,
+            preference,
+            &supported_languages,
+            require_installed_languages,
+        )
+    })
+}

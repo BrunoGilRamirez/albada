@@ -314,3 +314,34 @@ describe("first-invoke marking", () => {
     }
   });
 });
+
+describe("private spelling command diagnostics", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    isTauriMock.mockReset();
+    isTauriMock.mockReturnValue(true);
+  });
+
+  it.each(["check_markdown_spelling", "suggest_spellings", "add_word_to_native_dictionary"])(
+    "never logs text or raw errors for %s",
+    async (command) => {
+      const secret = "private-spelling-probe-7a19";
+      const debugSpy = vi.spyOn(console, "debug").mockImplementation(() => {});
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        invokeMock.mockResolvedValueOnce([]);
+        await boundaryInvoke(command, { text: secret, word: secret, language: "en-US" });
+        invokeMock.mockRejectedValueOnce({ code: "IO", message: secret, detail: secret });
+        await expect(
+          boundaryInvoke(command, { text: secret, word: secret, language: "en-US" }),
+        ).rejects.toThrow();
+        const logs = JSON.stringify([debugSpy.mock.calls, errorSpy.mock.calls]);
+        expect(logs).not.toContain(secret);
+        expect(logs).toContain("IO");
+      } finally {
+        debugSpy.mockRestore();
+        errorSpy.mockRestore();
+      }
+    },
+  );
+});

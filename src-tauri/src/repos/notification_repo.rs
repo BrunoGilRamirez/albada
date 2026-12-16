@@ -6,8 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::domain::notifications::{
     parse_rule_time, validate_snooze_options, DueNotification, NotificationChannel,
     NotificationDelivery, NotificationDeliveryFilters, NotificationDeliveryKind,
-    NotificationDeliveryStatus, NotificationTarget, NotificationTargetType, ReminderEscalation,
-    ReminderRule, ReminderRuleConfig, ReminderType,
+    NotificationDeliveryStatus, NotificationEventKind, NotificationTarget, NotificationTargetType,
+    ReminderEscalation, ReminderRule, ReminderRuleConfig, ReminderType,
 };
 use crate::error::AppError;
 use crate::time;
@@ -20,7 +20,8 @@ const RULE_COLS: &str = "id, workspace_id, type, enabled, recurrence_rule, prefe
 const DELIVERY_COLS: &str = "id, workspace_id, delivery_kind, reminder_rule_id,
                     target_entity_type, target_entity_id,
                     scheduled_at, delivered_at, status, channel, safe_message,
-                    error_message, created_at, cycle_key";
+                    error_message, created_at, cycle_key, reviewed_at,
+                    desktop_claimed_at, relevance_until, event_kind";
 
 /// Raw rule row before domain parsing, so nested count queries never run
 /// while a statement on the same connection is still active.
@@ -58,6 +59,10 @@ struct DeliveryRow {
     error_message: Option<String>,
     created_at: String,
     cycle_key: Option<String>,
+    reviewed_at: Option<String>,
+    desktop_claimed_at: Option<String>,
+    relevance_until: Option<String>,
+    event_kind: Option<String>,
 }
 
 fn read_rule_row(row: &rusqlite::Row<'_>) -> Result<RuleRow, rusqlite::Error> {
@@ -97,6 +102,10 @@ fn read_delivery_row(row: &rusqlite::Row<'_>) -> Result<DeliveryRow, rusqlite::E
         error_message: row.get(11)?,
         created_at: row.get(12)?,
         cycle_key: row.get(13)?,
+        reviewed_at: row.get(14)?,
+        desktop_claimed_at: row.get(15)?,
+        relevance_until: row.get(16)?,
+        event_kind: row.get(17)?,
     })
 }
 
@@ -147,6 +156,21 @@ fn build_delivery(row: DeliveryRow) -> Result<NotificationDelivery, AppError> {
         .as_deref()
         .map(parse_timestamp)
         .transpose()?;
+    let reviewed_at = row
+        .reviewed_at
+        .as_deref()
+        .map(parse_timestamp)
+        .transpose()?;
+    let desktop_claimed_at = row
+        .desktop_claimed_at
+        .as_deref()
+        .map(parse_timestamp)
+        .transpose()?;
+    let relevance_until = row
+        .relevance_until
+        .as_deref()
+        .map(parse_timestamp)
+        .transpose()?;
     let target = match (row.target_entity_type, row.target_entity_id) {
         (Some(entity_type), Some(entity_id)) => Some(NotificationTarget {
             entity_type: entity_type
@@ -170,6 +194,18 @@ fn build_delivery(row: DeliveryRow) -> Result<NotificationDelivery, AppError> {
         error_message: row.error_message,
         created_at: row.created_at,
         cycle_key: row.cycle_key,
+        reviewed_at,
+        desktop_claimed_at,
+        relevance_until,
+        event_kind: row
+            .event_kind
+            .as_deref()
+            .map(|value| {
+                value
+                    .parse::<NotificationEventKind>()
+                    .map_err(|_| AppError::database("A stored notification event kind is invalid."))
+            })
+            .transpose()?,
     })
 }
 
@@ -387,12 +423,23 @@ pub fn insert_delivery(conn: &Connection, delivery: &NotificationDelivery) -> Re
     let scheduled_at = delivery
         .scheduled_at
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let reviewed_at = delivery
+        .reviewed_at
+        .map(|timestamp| timestamp.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    let desktop_claimed_at = delivery
+        .desktop_claimed_at
+        .map(|timestamp| timestamp.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    let relevance_until = delivery
+        .relevance_until
+        .map(|timestamp| timestamp.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
     conn.execute(
         "INSERT INTO notification_deliveries (
             id, workspace_id, delivery_kind, reminder_rule_id,
             target_entity_type, target_entity_id,
-            scheduled_at, status, channel, safe_message, created_at, cycle_key
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            scheduled_at, status, channel, safe_message, created_at, cycle_key,
+            reviewed_at, desktop_claimed_at, relevance_until, event_kind
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                   ?13, ?14, ?15, ?16)",
         params![
             delivery.id,
             delivery.workspace_id,
@@ -406,6 +453,10 @@ pub fn insert_delivery(conn: &Connection, delivery: &NotificationDelivery) -> Re
             delivery.message,
             delivery.created_at,
             delivery.cycle_key,
+            reviewed_at,
+            desktop_claimed_at,
+            relevance_until,
+            delivery.event_kind.map(NotificationEventKind::as_str),
         ],
     )?;
     Ok(())
@@ -462,6 +513,10 @@ pub fn insert_block_event_delivery(
         error_message: None,
         created_at: created_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         cycle_key: None,
+        reviewed_at: None,
+        desktop_claimed_at: None,
+        relevance_until: None,
+        event_kind: None,
     };
     insert_delivery(conn, &delivery)?;
     Ok(delivery)
@@ -511,7 +566,8 @@ pub fn list_deliveries(
         "SELECT d.id, d.workspace_id, d.delivery_kind, d.reminder_rule_id,
                 d.target_entity_type, d.target_entity_id, d.scheduled_at,
                 d.delivered_at, d.status, d.channel, d.safe_message,
-                d.error_message, d.created_at, d.cycle_key
+                d.error_message, d.created_at, d.cycle_key, d.reviewed_at,
+                d.desktop_claimed_at, d.relevance_until, d.event_kind
          FROM notification_deliveries d
          LEFT JOIN reminder_rules r ON r.id = d.reminder_rule_id
          WHERE d.workspace_id = ?1
@@ -613,7 +669,7 @@ pub fn latest_backup_cycle_key_slot(
 
 /// Clear one workspace's terminal in-app notification history.
 ///
-/// Removes only terminal (`delivered | dismissed | failed`) rows whose
+/// Removes only terminal (`delivered | dismissed | failed | missed`) rows whose
 /// `history_at` (`delivered_at`, otherwise `scheduled_at`, otherwise
 /// `created_at`) is at or before the clear timestamp. Scheduled and snoozed
 /// rows are preserved — including past-due scheduled rows still needed by due
@@ -630,7 +686,7 @@ pub fn clear_workspace_history(
     let updated = conn.execute(
         "DELETE FROM notification_deliveries
          WHERE workspace_id = ?1
-           AND status IN ('delivered','dismissed','failed')
+           AND status IN ('delivered','dismissed','failed','missed')
            AND COALESCE(delivered_at, scheduled_at, created_at) <= ?2",
         params![workspace_id, clear_at],
     )?;
@@ -642,14 +698,14 @@ pub fn clear_workspace_history(
 /// Bounded lifecycle cleanup, invoked beside `expire_stale_deliveries` in the
 /// existing startup/notification poll; there is no background worker. The
 /// cutoff is strict (`history_at < now - 7*24h`), spans all workspaces, and
-/// never touches scheduled or snoozed rows or the durable dedupe table.
+/// includes missed history and never touches scheduled or snoozed rows or the durable dedupe table.
 /// Returns the number of removed rows.
 pub fn prune_expired_history(conn: &Connection, now: DateTime<Utc>) -> Result<u64, AppError> {
     let cutoff = (now - chrono::Duration::hours(24 * HISTORY_RETENTION_DAYS))
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let updated = conn.execute(
         "DELETE FROM notification_deliveries
-         WHERE status IN ('delivered','dismissed','failed')
+         WHERE status IN ('delivered','dismissed','failed','missed')
            AND COALESCE(delivered_at, scheduled_at, created_at) < ?1",
         params![cutoff],
     )?;
@@ -688,7 +744,7 @@ pub fn mark_delivery_snoozed(conn: &Connection, id: &str) -> Result<(), AppError
     mark_delivery_status(conn, id, NotificationDeliveryStatus::Snoozed)
 }
 
-/// Load desktop notifications that are due today and still scheduled,
+/// Load desktop notifications that are still within their source relevance window,
 /// including target metadata for deep-linking.
 ///
 /// Older scheduled deliveries are expired by `expire_stale_deliveries`
@@ -698,12 +754,6 @@ pub fn list_due_deliveries(
     conn: &Connection,
     now: DateTime<Utc>,
 ) -> Result<Vec<DueNotification>, AppError> {
-    let start_of_day = now
-        .date_naive()
-        .and_hms_opt(0, 0, 0)
-        .expect("midnight is a valid time")
-        .and_utc()
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let due_at = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let mut stmt = conn.prepare(
         "SELECT d.id, d.safe_message, COALESCE(r.type, d.delivery_kind),
@@ -712,11 +762,13 @@ pub fn list_due_deliveries(
          LEFT JOIN reminder_rules r ON r.id = d.reminder_rule_id
          WHERE d.status = 'scheduled'
            AND d.channel IN ('desktop', 'both')
-           AND d.scheduled_at >= ?1
-           AND d.scheduled_at <= ?2
-         ORDER BY d.scheduled_at, d.id",
+           AND d.scheduled_at <= ?1
+           AND COALESCE(unixepoch(d.relevance_until), unixepoch(d.scheduled_at) + 120)
+                 > unixepoch(?1)
+         ORDER BY d.scheduled_at, d.id
+         LIMIT 3",
     )?;
-    let rows = stmt.query_map([start_of_day, due_at], |row| {
+    let rows = stmt.query_map([due_at], |row| {
         Ok(DueNotification {
             id: row.get(0)?,
             safe_message: row.get(1)?,
@@ -728,25 +780,22 @@ pub fn list_due_deliveries(
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 
-/// Mark notifications scheduled before today as failed/expired. They are not
-/// silently moved to the current day and never affect task status.
+/// Mark scheduled notifications past their source relevance window as missed.
+/// Legacy rows without an explicit expiry receive the fixed two-minute window.
 pub fn expire_stale_deliveries(conn: &Connection, now: DateTime<Utc>) -> Result<u64, AppError> {
-    let start_of_day = now
-        .date_naive()
-        .and_hms_opt(0, 0, 0)
-        .expect("midnight is a valid time")
-        .and_utc()
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let now = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let updated = conn.execute(
         "UPDATE notification_deliveries
-         SET status = 'failed', error_message = 'The scheduled notification expired before delivery.'
-         WHERE status = 'scheduled' AND scheduled_at < ?1",
-        [start_of_day],
+         SET status = 'missed', error_message = NULL
+         WHERE status = 'scheduled'
+           AND COALESCE(unixepoch(relevance_until), unixepoch(scheduled_at) + 120)
+                 <= unixepoch(?1)",
+        [now],
     )?;
     Ok(updated as u64)
 }
 
-/// Check if a safe message is due for delivery today.
+/// Check if a safe message is currently within its desktop relevance window.
 ///
 /// Returns true if there is a scheduled delivery with the given safe_message
 /// that has not yet been delivered/dismissed/snoozed today.
@@ -755,12 +804,6 @@ pub fn is_due_safe_message(
     message: &str,
     now: DateTime<Utc>,
 ) -> Result<bool, AppError> {
-    let start_of_day = now
-        .date_naive()
-        .and_hms_opt(0, 0, 0)
-        .expect("midnight is a valid time")
-        .and_utc()
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let due_at = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let exists: bool = conn.query_row(
         "SELECT EXISTS(
@@ -768,10 +811,11 @@ pub fn is_due_safe_message(
             WHERE status = 'scheduled'
               AND channel IN ('desktop', 'both')
               AND safe_message = ?1
-              AND scheduled_at >= ?2
-              AND scheduled_at <= ?3
+              AND scheduled_at <= ?2
+              AND COALESCE(unixepoch(relevance_until), unixepoch(scheduled_at) + 120)
+                    > unixepoch(?2)
          )",
-        params![message, start_of_day, due_at],
+        params![message, due_at],
         |row| row.get(0),
     )?;
     Ok(exists)
@@ -785,12 +829,6 @@ pub fn record_delivery_result(
     delivered_at: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> Result<(), AppError> {
-    let start_of_day = now
-        .date_naive()
-        .and_hms_opt(0, 0, 0)
-        .expect("midnight is a valid time")
-        .and_utc()
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let due_at = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let (status, timestamp, error_message) = match delivered_at {
         Some(at) => (
@@ -808,8 +846,10 @@ pub fn record_delivery_result(
         "UPDATE notification_deliveries
          SET status = ?1, delivered_at = ?2, error_message = ?3
          WHERE id = ?4 AND status = 'scheduled'
-           AND scheduled_at >= ?5 AND scheduled_at <= ?6",
-        params![status, timestamp, error_message, id, start_of_day, due_at],
+           AND scheduled_at <= ?5
+           AND COALESCE(unixepoch(relevance_until), unixepoch(scheduled_at) + 120)
+                 > unixepoch(?5)",
+        params![status, timestamp, error_message, id, due_at],
     )?;
     if updated == 0 {
         return Err(AppError::not_found(
@@ -846,12 +886,12 @@ mod tests {
     }
 
     #[test]
-    fn due_query_expires_previous_days_and_records_only_delivery_status() {
+    fn due_query_expires_events_outside_the_relevance_window() {
         let conn = test_conn();
         insert_delivery_fixture(&conn, "old", "2026-10-04T09:00:00Z");
-        insert_delivery_fixture(&conn, "due", "2026-10-05T09:00:00Z");
+        insert_delivery_fixture(&conn, "due", "2026-10-05T10:00:00Z");
         let now = Utc
-            .with_ymd_and_hms(2026, 10, 5, 10, 0, 0)
+            .with_ymd_and_hms(2026, 10, 5, 10, 1, 59)
             .single()
             .expect("valid test timestamp");
 
@@ -876,7 +916,7 @@ mod tests {
             statuses,
             vec![
                 ("due".into(), "delivered".into()),
-                ("old".into(), "failed".into())
+                ("old".into(), "missed".into())
             ]
         );
     }
@@ -1118,9 +1158,9 @@ mod tests {
             "INSERT INTO notification_deliveries (
                  id, workspace_id, delivery_kind, scheduled_at, status, channel,
                  safe_message, created_at
-             ) VALUES ('backup-1', 'w1', 'backup', '2026-10-05T09:00:00Z',
+             ) VALUES ('backup-1', 'w1', 'backup', '2026-10-05T10:00:00Z',
                        'scheduled', 'desktop', 'A generic safe reminder',
-                       '2026-10-05T08:00:00Z')",
+                       '2026-10-05T10:00:00Z')",
             [],
         )
         .expect("insert ruleless backup delivery");
@@ -1140,7 +1180,7 @@ mod tests {
         assert_eq!(history[0].reminder_rule_id, None);
 
         let now = Utc
-            .with_ymd_and_hms(2026, 10, 5, 10, 0, 0)
+            .with_ymd_and_hms(2026, 10, 5, 10, 1, 0)
             .single()
             .expect("valid timestamp");
         let due = list_due_deliveries(&conn, now).expect("list ruleless due delivery");

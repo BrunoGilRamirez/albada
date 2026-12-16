@@ -45,6 +45,16 @@ pub struct BlockNotificationPreference {
     pub overrun_interval_minutes: u32,
 }
 
+/// Workspace default for Markdown writing language. The list contains only
+/// dictionary tags; entry text and draft overrides are never stored here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WritingSpellingPreference {
+    pub enabled: bool,
+    pub primary: String,
+    #[serde(default)]
+    pub additional: Vec<String>,
+}
+
 impl Default for BlockNotificationPreference {
     fn default() -> Self {
         Self {
@@ -65,6 +75,8 @@ pub struct WorkspaceSettings {
     pub backup_reminder: Option<BackupReminderPreference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_notifications: Option<BlockNotificationPreference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writing_spelling: Option<WritingSpellingPreference>,
     /// Preserve future and unrelated workspace preference keys on updates.
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
@@ -80,6 +92,7 @@ impl Default for WorkspaceSettings {
             warning_window_days: DEFAULT_WARNING_WINDOW_DAYS,
             backup_reminder: None,
             block_notifications: None,
+            writing_spelling: None,
             extra: BTreeMap::new(),
         }
     }
@@ -240,6 +253,73 @@ pub fn update_block_notification_preference(
     Ok(preference)
 }
 
+pub fn load_writing_spelling_preference(
+    conn: &Connection,
+    workspace_id: &str,
+) -> Result<Option<WritingSpellingPreference>, AppError> {
+    Ok(load(conn, workspace_id)?.writing_spelling)
+}
+
+pub fn validate_writing_spelling_preference(
+    preference: &WritingSpellingPreference,
+    supported_languages: &[String],
+    require_installed_languages: bool,
+) -> Result<(), AppError> {
+    let tags = std::iter::once(&preference.primary).chain(preference.additional.iter());
+    let mut seen = Vec::<String>::new();
+    let tags = tags.collect::<Vec<_>>();
+    if tags.is_empty() || tags.len() > 4 || preference.primary.trim().is_empty() {
+        return Err(AppError::validation(
+            "Choose one primary and up to three additional writing languages.",
+        ));
+    }
+    for tag in tags {
+        let valid = tag.len() <= 35
+            && tag.split('-').enumerate().all(|(index, part)| {
+                let min = if index == 0 { 2 } else { 1 };
+                (min..=8).contains(&part.len())
+                    && part.chars().all(|ch| ch.is_ascii_alphanumeric())
+                    && (index != 0 || part.chars().all(|ch| ch.is_ascii_alphabetic()))
+            });
+        if !valid
+            || seen
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(tag))
+        {
+            return Err(AppError::validation(
+                "Writing language tags are invalid or duplicated.",
+            ));
+        }
+        if require_installed_languages
+            && !supported_languages.iter().any(|supported| supported == tag)
+        {
+            return Err(AppError::validation(
+                "Enabled writing languages must be currently installed.",
+            ));
+        }
+        seen.push(tag.clone());
+    }
+    Ok(())
+}
+
+pub fn update_writing_spelling_preference(
+    conn: &Connection,
+    workspace_id: &str,
+    preference: WritingSpellingPreference,
+    supported_languages: &[String],
+    require_installed_languages: bool,
+) -> Result<WritingSpellingPreference, AppError> {
+    validate_writing_spelling_preference(
+        &preference,
+        supported_languages,
+        require_installed_languages,
+    )?;
+    let mut settings = load(conn, workspace_id)?;
+    settings.writing_spelling = Some(preference.clone());
+    save(conn, workspace_id, &settings)?;
+    Ok(preference)
+}
+
 /// Record backup success only after SQLite validation and checksum verification
 /// have both completed.
 pub fn record_successful_backup(
@@ -346,5 +426,80 @@ mod tests {
                 .interval_days,
             30
         );
+    }
+
+    #[test]
+    fn writing_spelling_defaults_to_automatic_and_preserves_unknown_keys() {
+        let conn = test_conn();
+        assert_eq!(load_writing_spelling_preference(&conn, "w1").unwrap(), None);
+        conn.execute(
+            "UPDATE workspaces SET settings_json = '{\"future_key\":{\"keep\":true}}' WHERE id = 'w1'",
+            [],
+        )
+        .expect("seed an unrelated future setting");
+        let preference = WritingSpellingPreference {
+            enabled: true,
+            primary: "es-ES".into(),
+            additional: vec!["en-US".into()],
+        };
+        update_writing_spelling_preference(
+            &conn,
+            "w1",
+            preference.clone(),
+            &["es-ES".into(), "en-US".into()],
+            true,
+        )
+        .expect("save writing languages");
+        assert_eq!(
+            load_writing_spelling_preference(&conn, "w1").unwrap(),
+            Some(preference)
+        );
+        let stored: String = conn
+            .query_row(
+                "SELECT settings_json FROM workspaces WHERE id = 'w1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read settings");
+        let value: Value = serde_json::from_str(&stored).expect("parse settings");
+        assert_eq!(value["future_key"]["keep"], true);
+        assert_eq!(value["writing_spelling"]["primary"], "es-ES");
+    }
+
+    #[test]
+    fn disabled_preference_retains_missing_tags_but_enabled_requires_installation() {
+        let missing = WritingSpellingPreference {
+            enabled: false,
+            primary: "fr-FR".into(),
+            additional: vec!["de-DE".into()],
+        };
+        assert!(validate_writing_spelling_preference(&missing, &[], false).is_ok());
+        let mut enabled = missing;
+        enabled.enabled = true;
+        assert!(validate_writing_spelling_preference(&enabled, &[], true).is_err());
+    }
+
+    #[test]
+    fn writing_preference_rejects_duplicate_or_malformed_tags() {
+        let supported = ["en-US".to_owned(), "es-ES".to_owned()];
+        for preference in [
+            WritingSpellingPreference {
+                enabled: true,
+                primary: "en-US".into(),
+                additional: vec!["EN-us".into()],
+            },
+            WritingSpellingPreference {
+                enabled: false,
+                primary: "123".into(),
+                additional: vec![],
+            },
+        ] {
+            assert_eq!(
+                validate_writing_spelling_preference(&preference, &supported, preference.enabled,)
+                    .unwrap_err()
+                    .code,
+                crate::error::ErrorCode::Validation
+            );
+        }
     }
 }

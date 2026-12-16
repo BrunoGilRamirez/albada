@@ -1,10 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import MarkdownEditor, {
   HEADING_LEVELS,
   type MarkdownEditorChrome,
 } from "@/components/markdown/MarkdownEditor";
+
+const { clipboardReadMock, clipboardWriteMock } = vi.hoisted(() => ({
+  clipboardReadMock: vi.fn(),
+  clipboardWriteMock: vi.fn(),
+}));
+vi.mock("@/lib/editorClipboard", () => ({
+  readEditorClipboardText: clipboardReadMock,
+  writeEditorClipboardText: clipboardWriteMock,
+}));
 
 // Focused coverage for the opt-in editor chrome (8.6.9 acceptance gap):
 // callers that do not opt in must render the exact pre-opt-in strings
@@ -173,7 +182,7 @@ describe("MarkdownEditor keyboard editing", () => {
     expect(onCommit).toHaveBeenLastCalledWith("[]");
   });
 
-  it("keeps native spellcheck enabled and reveals the Windows dictionary action only for a selection", () => {
+  it("keeps language controls out of the toolbar and reveals Add Word only for a selection", () => {
     render(<ControlledEditor />);
     const textarea = screen.getByLabelText("Body") as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: "text" } });
@@ -182,10 +191,128 @@ describe("MarkdownEditor keyboard editing", () => {
     expect(textarea.value).toBe("**text**");
 
     expect(textarea.lang).toBe("en-US");
-    expect(textarea.getAttribute("spellcheck")).toBe("true");
+    expect(textarea.getAttribute("spellcheck")).toBe("false");
+    expect(screen.queryByRole("combobox", { name: "Writing language" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Additional dictionaries" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add to Windows dictionary" })).toBeNull();
+
+    fireEvent.contextMenu(textarea, { clientX: 24, clientY: 32 });
+    expect(screen.getByRole("menuitem", { name: "Writing language" })).toBeTruthy();
+
     textarea.setSelectionRange(0, 8);
     fireEvent.select(textarea);
     expect(screen.getByRole("button", { name: "Add to Windows dictionary" })).toBeTruthy();
+  });
+
+  it("opens a scoped context menu and routes formatting through the selected range", () => {
+    render(<ControlledEditor />);
+    const textarea = screen.getByLabelText("Body") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "alpha" } });
+    textarea.setSelectionRange(0, 5);
+    fireEvent.contextMenu(textarea, { clientX: 24, clientY: 32 });
+
+    const menu = screen.getByRole("menu", { name: "Markdown editor menu" });
+    expect(menu).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Bold/ }));
+    expect(textarea.value).toBe("**alpha**");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("opens once from Shift+F10 and restores the textarea on Escape", async () => {
+    render(<ControlledEditor />);
+    const textarea = screen.getByLabelText("Body") as HTMLTextAreaElement;
+    fireEvent.keyDown(textarea, { key: "F10", shiftKey: true });
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Cut" }), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(document.activeElement).toBe(textarea);
+  });
+
+  it("supports roving menu focus, heading submenu navigation, and nested Escape", async () => {
+    render(<ControlledEditor />);
+    const textarea = screen.getByLabelText("Body") as HTMLTextAreaElement;
+    fireEvent.keyDown(textarea, { key: "F10", shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Paste" }));
+
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Select all" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Paste" }));
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    const heading = screen.getByRole("menuitem", { name: "Heading" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Writing language" }));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(heading);
+    fireEvent.keyDown(heading, { key: "ArrowRight" });
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Heading 2 (##)" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    expect(document.activeElement).toBe(heading);
+    fireEvent.keyDown(heading, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("cuts only after clipboard write succeeds and the captured draft remains current", async () => {
+    let finishWrite: (() => void) | undefined;
+    clipboardWriteMock.mockReturnValueOnce(new Promise<void>((resolve) => (finishWrite = resolve)));
+    render(<ControlledEditor />);
+    const textarea = screen.getByLabelText("Body") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "alpha beta" } });
+    textarea.setSelectionRange(0, 5);
+    fireEvent.contextMenu(textarea, { clientX: 24, clientY: 32 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Cut" }));
+    expect(clipboardWriteMock).toHaveBeenCalledExactlyOnceWith("alpha");
+
+    fireEvent.change(textarea, { target: { value: "newer draft" } });
+    await act(async () => finishWrite?.());
+    expect(textarea.value).toBe("newer draft");
+  });
+
+  it("copies only the captured selection and leaves Markdown unchanged", async () => {
+    clipboardWriteMock.mockResolvedValueOnce(undefined);
+    render(<ControlledEditor />);
+    const textarea = screen.getByLabelText("Body") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "alpha beta" } });
+    textarea.setSelectionRange(0, 5);
+    fireEvent.contextMenu(textarea, { clientX: 24, clientY: 32 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy" }));
+    await act(async () => Promise.resolve());
+    expect(clipboardWriteMock).toHaveBeenCalledWith("alpha");
+    expect(textarea.value).toBe("alpha beta");
+  });
+
+  it("pastes plain text transactionally and preserves HTML-looking source", async () => {
+    clipboardReadMock.mockResolvedValueOnce("<b>é😀</b>");
+    render(<ControlledEditor />);
+    const textarea = screen.getByLabelText("Body") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "alpha beta" } });
+    textarea.setSelectionRange(6, 10);
+    fireEvent.contextMenu(textarea, { clientX: 24, clientY: 32 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(textarea.value).toBe("alpha <b>é😀</b>");
+    expect(clipboardReadMock).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the selected draft unchanged when clipboard read is denied", async () => {
+    clipboardReadMock.mockRejectedValueOnce(new Error("denied"));
+    render(<ControlledEditor />);
+    const textarea = screen.getByLabelText("Body") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "alpha beta" } });
+    textarea.setSelectionRange(6, 10);
+    fireEvent.contextMenu(textarea, { clientX: 24, clientY: 32 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(textarea.value).toBe("alpha beta");
+    expect(screen.getByRole("alert").textContent).toBe("Clipboard access failed.");
   });
 });

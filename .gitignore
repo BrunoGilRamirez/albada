@@ -37,3 +37,4 @@ src-tauri/target/
 opencode.json
 .mcp.json
 skills-lock.json
+.github/copilot-instructions.md

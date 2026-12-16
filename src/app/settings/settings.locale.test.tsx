@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import SettingsPage from "@/app/settings/page";
+import { getStartupState, setStartupEnabled } from "@/lib/api/startupApi";
 import { createBackup, listBackups, restoreBackup, validateBackup } from "@/lib/api/backupApi";
 import { getEnvironmentDiagnostics } from "@/lib/api/diagnosticsApi";
 import { exportTemplateCapability } from "@/lib/api/exportApi";
@@ -24,6 +25,11 @@ vi.mock("@/lib/api/backupApi", () => ({
   validateBackup: vi.fn(),
 }));
 
+vi.mock("@/lib/api/startupApi", () => ({
+  getStartupState: vi.fn(),
+  setStartupEnabled: vi.fn(),
+}));
+
 vi.mock("@/lib/api/taskApi", () => ({
   listArchivedTasks: vi.fn(),
   restoreArchivedTask: vi.fn(),
@@ -35,6 +41,10 @@ vi.mock("@/lib/api/exportApi", () => ({
 
 vi.mock("@/lib/api/diagnosticsApi", () => ({
   getEnvironmentDiagnostics: vi.fn(),
+}));
+
+vi.mock("@/components/settings/WritingSpellingPreference", () => ({
+  default: () => null,
 }));
 
 vi.mock("@/lib/api/workspaceApi", () => ({
@@ -148,6 +158,7 @@ interface SettingsCopy {
   reminderNone: string;
   reminderRangeError: string;
   language: string;
+  startupLabel: string;
   diagnosticsTitle: string;
   diagnosticsCapability: string;
 }
@@ -184,6 +195,7 @@ const COPY: Record<AppLocale, SettingsCopy> = {
     reminderNone: "No validated manual backup recorded yet.",
     reminderRangeError: "The backup reminder interval must be between 1 and 30 days.",
     language: "Language",
+    startupLabel: "Start Albada when I sign in to Windows",
     diagnosticsTitle: "Diagnostics",
     diagnosticsCapability: "Bundled capability: Available",
   },
@@ -219,6 +231,7 @@ const COPY: Record<AppLocale, SettingsCopy> = {
     reminderRangeError:
       "El intervalo del recordatorio de copia de seguridad debe estar entre 1 y 30 días.",
     language: "Idioma",
+    startupLabel: "Iniciar Albada al iniciar sesión en Windows",
     diagnosticsTitle: "Diagnóstico",
     diagnosticsCapability: "Capacidad integrada: Disponible",
   },
@@ -255,6 +268,7 @@ const COPY: Record<AppLocale, SettingsCopy> = {
     reminderRangeError:
       "Das Intervall der Sicherungserinnerung muss zwischen 1 und 30 Tagen liegen.",
     language: "Sprache",
+    startupLabel: "Albada beim Anmelden bei Windows starten",
     diagnosticsTitle: "Diagnose",
     diagnosticsCapability: "Mitgelieferte Fähigkeit: Verfügbar",
   },
@@ -291,6 +305,7 @@ const COPY: Record<AppLocale, SettingsCopy> = {
     reminderRangeError:
       "L'intervalle du rappel de sauvegarde doit être compris entre 1 et 30 jours.",
     language: "Langue",
+    startupLabel: "Lancer Albada à l’ouverture de session Windows",
     diagnosticsTitle: "Diagnostic",
     diagnosticsCapability: "Capacité intégrée: Disponible",
   },
@@ -318,6 +333,8 @@ beforeEach(() => {
   vi.mocked(updateBackupReminderPreference).mockReset();
   vi.mocked(exportTemplateCapability).mockReset();
   vi.mocked(getEnvironmentDiagnostics).mockReset();
+  vi.mocked(getStartupState).mockReset();
+  vi.mocked(setStartupEnabled).mockReset();
 
   vi.mocked(ensureDefaultWorkspace).mockResolvedValue({ id: "w1" } as never);
   vi.mocked(listArchivedTasks).mockResolvedValue([archivedTask]);
@@ -338,6 +355,8 @@ beforeEach(() => {
   vi.mocked(restoreBackup).mockResolvedValue({ id: "w1" } as never);
   vi.mocked(exportTemplateCapability).mockResolvedValue(capabilityFixture as never);
   vi.mocked(getEnvironmentDiagnostics).mockResolvedValue(diagnosticsFixture as never);
+  vi.mocked(getStartupState).mockResolvedValue("disabled");
+  vi.mocked(setStartupEnabled).mockResolvedValue("enabled");
   vi.spyOn(window, "confirm").mockReturnValue(false);
 });
 
@@ -356,6 +375,8 @@ describe.each([...SUPPORTED_LOCALES])("SettingsPage in %s", (locale) => {
     const e = COPY[locale];
 
     renderPage();
+
+    expect(await screen.findByRole("checkbox", { name: e.startupLabel })).toBeInTheDocument();
 
     // The archived/backup lists load after the workspace promise resolves;
     // awaiting the row first makes the remaining assertions deterministic.

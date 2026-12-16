@@ -16,10 +16,21 @@
  *     heading selector, and heading help button. Omitted callers keep the
  *     built-in `DEFAULT_CHROME` strings below byte-identically.
  */
-import { useLayoutEffect, useRef } from "react";
-import type { KeyboardEvent, Ref, UIEventHandler } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import type {
+  KeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  ReactNode,
+  Ref,
+  UIEventHandler,
+} from "react";
 import { useState } from "react";
-import { addWordToNativeDictionary } from "@/lib/api/markdownApi";
+import { useMarkdownSpelling, type SpellingFinding } from "./useMarkdownSpelling";
+import MarkdownContextMenu, {
+  type EditorMenuAction,
+  type MarkdownContextMenuLabels,
+} from "./MarkdownContextMenu";
+import { readEditorClipboardText, writeEditorClipboardText } from "@/lib/editorClipboard";
 
 /**
  * Visible/accessible chrome strings for the editor toolbar and heading
@@ -53,10 +64,26 @@ export interface MarkdownEditorChrome {
   dictionaryAdd?: string;
   dictionaryAdded?: string;
   dictionaryError?: string;
+  writingLanguageLabel?: string;
+  additionalLanguagesLabel?: string;
+  spellingOff?: string;
+  spellingFindingsLabel?: string;
+  applySuggestionLabel?: string;
+  spellingUnavailable?: string;
+  contextMenu?: MarkdownContextMenuLabels;
 }
 
 /** Heading levels the selector offers, in option order. */
 export const HEADING_LEVELS = [2, 3, 4, 5, 6];
+
+interface SelectionSnapshot {
+  textarea: HTMLTextAreaElement;
+  value: string;
+  start: number;
+  end: number;
+  direction: HTMLTextAreaElement["selectionDirection"];
+  revision: number;
+}
 
 /**
  * Built-in chrome for surfaces that have not opted in to localization yet.
@@ -87,6 +114,39 @@ const DEFAULT_CHROME: MarkdownEditorChrome = {
   dictionaryAdd: "Add to Windows dictionary",
   dictionaryAdded: "Added to Windows dictionary",
   dictionaryError: "Could not update Windows dictionary",
+  writingLanguageLabel: "Writing language",
+  additionalLanguagesLabel: "Additional dictionaries",
+  spellingOff: "Off",
+  spellingFindingsLabel: "Spelling suggestions",
+  applySuggestionLabel: "Apply suggestion",
+  spellingUnavailable: "Windows spelling is unavailable.",
+  contextMenu: {
+    aria: "Markdown editor menu",
+    cut: "Cut",
+    copy: "Copy",
+    paste: "Paste",
+    selectAll: "Select all",
+    bold: "Bold",
+    italic: "Italic",
+    link: "Link",
+    list: "List",
+    heading: "Heading",
+    headingLevels: [
+      "Heading 2 (##)",
+      "Heading 3 (###)",
+      "Heading 4 (####)",
+      "Heading 5 (#####)",
+      "Heading 6 (######)",
+    ],
+    boldShortcut: "Ctrl+B",
+    italicShortcut: "Ctrl+I",
+    linkShortcut: "Ctrl+K",
+    clipboardError: "Clipboard access failed.",
+    corrections: "Corrections",
+    addWord: "Add to Windows dictionary",
+    writingLanguage: "Writing language",
+    spellingOff: "Off",
+  },
 };
 
 interface MarkdownEditorProps {
@@ -336,6 +396,24 @@ function insertHeading(
   commitNext(textarea, next, selectionStart + delta, selectionEnd + delta, onChange);
 }
 
+function renderSpellingMirror(value: string, findings: SpellingFinding[]) {
+  const pieces: ReactNode[] = [];
+  let cursor = 0;
+  for (const finding of findings) {
+    if (finding.start < cursor || finding.end > value.length) continue;
+    if (finding.start > cursor) pieces.push(value.slice(cursor, finding.start));
+    pieces.push(
+      <span key={`${finding.start}:${finding.end}`} className="markdown-spelling-highlight">
+        {value.slice(finding.start, finding.end)}
+      </span>,
+    );
+    cursor = finding.end;
+  }
+  if (cursor < value.length) pieces.push(value.slice(cursor));
+  if (value.endsWith("\n")) pieces.push("\n");
+  return pieces;
+}
+
 function MarkdownEditor({
   value,
   onChange,
@@ -349,10 +427,74 @@ function MarkdownEditor({
   onScroll,
   chrome,
 }: MarkdownEditorProps) {
-  const chromeCopy = chrome ?? DEFAULT_CHROME;
+  const chromeCopy = { ...DEFAULT_CHROME, ...chrome };
   const internalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const spelling = useMarkdownSpelling(value);
+  const sourceState = useRef({ value, revision: 0 });
+  if (sourceState.current.value !== value) {
+    sourceState.current = { value, revision: sourceState.current.revision + 1 };
+  }
+  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const [menuSnapshot, setMenuSnapshot] = useState<SelectionSnapshot | null>(null);
+  const menuSnapshotCurrent = useRef<SelectionSnapshot | null>(null);
+  const [menuFinding, setMenuFinding] = useState<SpellingFinding | null>(null);
+  const [menuCorrectionWord, setMenuCorrectionWord] = useState("");
+  const [menuSuggestions, setMenuSuggestions] = useState<string[]>([]);
+  const ignoreNextContextMenu = useRef(false);
+  const [menuError, setMenuError] = useState(false);
   const [selectedWord, setSelectedWord] = useState("");
+  const [mirrorScrollTop, setMirrorScrollTop] = useState(0);
+  const [mirrorScrollbarGutter, setMirrorScrollbarGutter] = useState(0);
+  const [findingsPanelOpen, setFindingsPanelOpen] = useState(false);
   const [dictionaryState, setDictionaryState] = useState<"idle" | "added" | "error">("idle");
+  const [suggestions, setSuggestions] = useState<{
+    finding: SpellingFinding;
+    values: string[];
+    source: string;
+  } | null>(null);
+  const suggestionRequest = useRef(0);
+  const findingsPanelRef = useRef<HTMLDivElement | null>(null);
+  const currentFindings = spelling.findings.filter(
+    (finding) => value.slice(finding.start, finding.end) === finding.word,
+  );
+
+  useEffect(() => {
+    if (!suggestions) return;
+    const findingIsCurrent =
+      suggestions.source === value &&
+      value.slice(suggestions.finding.start, suggestions.finding.end) ===
+        suggestions.finding.word &&
+      spelling.findings.some(
+        (finding) =>
+          finding.start === suggestions.finding.start && finding.word === suggestions.finding.word,
+      );
+    if (!findingIsCurrent) {
+      suggestionRequest.current += 1;
+      setSuggestions(null);
+    }
+  }, [spelling.findings, suggestions, value]);
+
+  useLayoutEffect(() => {
+    if (suggestions && findingsPanelRef.current) {
+      findingsPanelRef.current.scrollTop = 0;
+    }
+  }, [suggestions]);
+
+  useEffect(() => {
+    if (
+      menuSnapshot &&
+      (menuSnapshot.revision !== sourceState.current.revision ||
+        menuSnapshot.value !== value ||
+        menuSnapshot.textarea !== internalTextareaRef.current)
+    ) {
+      setMenuPosition(null);
+      menuSnapshotCurrent.current = null;
+      setMenuSnapshot(null);
+      setMenuFinding(null);
+      setMenuCorrectionWord("");
+      setMenuSuggestions([]);
+    }
+  }, [menuSnapshot, value]);
 
   const setTextareaRefs = (el: HTMLTextAreaElement | null) => {
     internalTextareaRef.current = el;
@@ -379,6 +521,26 @@ function MarkdownEditor({
       el.style.height = `${target}px`;
     }
   }, [value, minHeight, maxHeight, autoResize]);
+
+  useLayoutEffect(() => {
+    const textarea = internalTextareaRef.current;
+    if (!textarea || !spelling.findings.length) return;
+
+    const measureScrollbarGutter = () => {
+      const style = window.getComputedStyle(textarea);
+      const borders =
+        (Number.parseFloat(style.borderLeftWidth) || 0) +
+        (Number.parseFloat(style.borderRightWidth) || 0);
+      const gutter = Math.max(0, textarea.offsetWidth - textarea.clientWidth - borders);
+      setMirrorScrollbarGutter((current) => (current === gutter ? current : gutter));
+    };
+
+    measureScrollbarGutter();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureScrollbarGutter);
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [autoResize, maxHeight, minHeight, spelling.findings.length, value]);
   const applyFormat = (prefix: string, suffix: string, placeholder: string) => {
     const textarea = internalTextareaRef.current;
     if (!textarea) return;
@@ -401,8 +563,162 @@ function MarkdownEditor({
     insertHeading(textarea, level, "Heading", onChange);
   };
 
+  const captureSnapshot = (textarea: HTMLTextAreaElement): SelectionSnapshot => ({
+    textarea,
+    value: textarea.value,
+    start: textarea.selectionStart,
+    end: textarea.selectionEnd,
+    direction: textarea.selectionDirection,
+    revision: sourceState.current.revision,
+  });
+
+  const snapshotIsCurrent = (snapshot: SelectionSnapshot) =>
+    internalTextareaRef.current === snapshot.textarea &&
+    snapshot.textarea.value === snapshot.value &&
+    sourceState.current.value === snapshot.value &&
+    sourceState.current.revision === snapshot.revision;
+
+  const closeMenu = useCallback((restoreFocus = false) => {
+    setMenuPosition(null);
+    menuSnapshotCurrent.current = null;
+    setMenuSnapshot(null);
+    setMenuFinding(null);
+    setMenuCorrectionWord("");
+    setMenuSuggestions([]);
+    if (restoreFocus) requestAnimationFrame(() => internalTextareaRef.current?.focus());
+  }, []);
+
+  const openMenu = (textarea: HTMLTextAreaElement, x: number, y: number) => {
+    setMenuError(false);
+    const snapshot = captureSnapshot(textarea);
+    menuSnapshotCurrent.current = snapshot;
+    setMenuSnapshot(snapshot);
+    setMenuPosition({ x, y });
+    setMenuSuggestions([]);
+    const selected = snapshot.value.slice(snapshot.start, snapshot.end).trim();
+    const finding = currentFindings.find((candidate) =>
+      snapshot.start === snapshot.end
+        ? snapshot.start >= candidate.start && snapshot.start <= candidate.end
+        : selected === candidate.word,
+    );
+    const selectedWord = /^[\p{L}\p{M}][\p{L}\p{M}'’]*$/u.test(selected) ? selected : "";
+    setMenuFinding(finding ?? null);
+    setMenuCorrectionWord(finding?.word ?? selectedWord);
+    if (finding) {
+      void spelling
+        .getSuggestions(finding.word)
+        .then((suggestions) => {
+          if (
+            menuSnapshotCurrent.current === snapshot &&
+            snapshotIsCurrent(snapshot) &&
+            internalTextareaRef.current?.value.slice(finding.start, finding.end) === finding.word
+          ) {
+            setMenuSuggestions(suggestions.slice(0, 8));
+          }
+        })
+        .catch(() => {
+          if (menuSnapshotCurrent.current === snapshot) setMenuSuggestions([]);
+        });
+    }
+  };
+
+  const handleContextMenu = (event: ReactMouseEvent<HTMLTextAreaElement>) => {
+    if (ignoreNextContextMenu.current) {
+      ignoreNextContextMenu.current = false;
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    openMenu(event.currentTarget, event.clientX, event.clientY);
+  };
+
+  const runMenuAction = async (action: EditorMenuAction) => {
+    const snapshot = menuSnapshot;
+    if (!snapshot || !snapshotIsCurrent(snapshot)) return;
+    const textarea = snapshot.textarea;
+    textarea.focus();
+    textarea.setSelectionRange(snapshot.start, snapshot.end, snapshot.direction ?? undefined);
+    if (action === "selectAll") {
+      textarea.select();
+      return;
+    }
+    if (action === "copy" || action === "cut") {
+      if (snapshot.start === snapshot.end) return;
+      try {
+        await writeEditorClipboardText(snapshot.value.slice(snapshot.start, snapshot.end));
+      } catch {
+        setMenuError(true);
+        return;
+      }
+      if (action === "cut" && snapshotIsCurrent(snapshot)) {
+        const next = snapshot.value.slice(0, snapshot.start) + snapshot.value.slice(snapshot.end);
+        commitNext(textarea, next, snapshot.start, snapshot.start, onChange);
+      }
+      return;
+    }
+    if (action === "paste") {
+      try {
+        const clipboardText = await readEditorClipboardText();
+        if (!snapshotIsCurrent(snapshot)) return;
+        const next =
+          snapshot.value.slice(0, snapshot.start) +
+          clipboardText +
+          snapshot.value.slice(snapshot.end);
+        const caret = snapshot.start + clipboardText.length;
+        commitNext(textarea, next, caret, caret, onChange);
+      } catch {
+        if (snapshotIsCurrent(snapshot)) setMenuError(true);
+      }
+      return;
+    }
+    if (action === "bold") applyFormat("**", "**", "bold text");
+    else if (action === "italic") applyFormat("*", "*", "italic text");
+    else if (action === "link") applyFormat("[", "](link_here)", "cursor here");
+    else if (action === "list") applyList();
+    else if (action === "addWord") {
+      if (!menuCorrectionWord || !spelling.preference.primary) return;
+      void spelling
+        .addWord(menuCorrectionWord)
+        .then(() => {
+          if (snapshotIsCurrent(snapshot)) spelling.recheck();
+        })
+        .catch(() => setMenuError(true));
+    } else if (action === "disableSpelling") {
+      spelling.setDraftPreference({ ...spelling.preference, enabled: false });
+    } else if (typeof action === "object" && "heading" in action) {
+      applyHeading(action.heading);
+    } else if (typeof action === "object" && "suggestion" in action) {
+      if (menuFinding && menuCorrectionWord === menuFinding.word) {
+        applySuggestion(menuFinding, action.suggestion, snapshot.value);
+      }
+    } else if (typeof action === "object" && "primary" in action) {
+      spelling.setDraftPreference({
+        ...spelling.preference,
+        enabled: true,
+        primary: action.primary,
+        additional: spelling.preference.additional.filter((tag) => tag !== action.primary),
+      });
+    } else if (typeof action === "object" && "additional" in action) {
+      const additional = spelling.preference.additional.includes(action.additional)
+        ? spelling.preference.additional.filter((tag) => tag !== action.additional)
+        : [...spelling.preference.additional, action.additional].slice(0, 3);
+      spelling.setDraftPreference({ ...spelling.preference, enabled: true, additional });
+    }
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const textarea = event.currentTarget;
+    if (event.nativeEvent.isComposing) return;
+    if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+      event.preventDefault();
+      ignoreNextContextMenu.current = true;
+      window.setTimeout(() => {
+        ignoreNextContextMenu.current = false;
+      }, 0);
+      const bounds = textarea.getBoundingClientRect();
+      openMenu(textarea, bounds.left, bounds.top);
+      return;
+    }
     const modifier = event.ctrlKey || event.metaKey;
     if (modifier && ["b", "i", "k"].includes(event.key.toLowerCase())) {
       event.preventDefault();
@@ -437,6 +753,63 @@ function MarkdownEditor({
   };
 
   const buttonClass = "joi-btn joi-btn--secondary joi-btn--sm";
+  const draftLanguages = [...spelling.languages];
+  for (const language of [spelling.preference.primary, ...spelling.preference.additional]) {
+    if (language && !draftLanguages.includes(language)) draftLanguages.push(language);
+  }
+
+  const chooseFinding = (finding: SpellingFinding) => {
+    const textarea = internalTextareaRef.current;
+    if (!textarea || textarea.value.slice(finding.start, finding.end) !== finding.word) return;
+    const request = ++suggestionRequest.current;
+    textarea.focus();
+    textarea.setSelectionRange(finding.start, finding.end);
+    setSelectedWord(finding.word);
+    setSuggestions({ finding, values: [], source: value });
+    void spelling
+      .getSuggestions(finding.word)
+      .then((values) => {
+        if (
+          request === suggestionRequest.current &&
+          internalTextareaRef.current === textarea &&
+          textarea.value === value &&
+          textarea.value.slice(finding.start, finding.end) === finding.word
+        ) {
+          setSuggestions({ finding, values, source: value });
+        }
+      })
+      .catch(() => {
+        if (
+          request === suggestionRequest.current &&
+          internalTextareaRef.current === textarea &&
+          textarea.value === value
+        ) {
+          setSuggestions({ finding, values: [], source: value });
+        }
+      });
+  };
+
+  const applySuggestion = (finding: SpellingFinding, replacement: string, source: string) => {
+    const textarea = internalTextareaRef.current;
+    if (
+      !textarea ||
+      textarea.value !== source ||
+      textarea.value.slice(finding.start, finding.end) !== finding.word
+    )
+      return;
+    suggestionRequest.current += 1;
+    const next =
+      textarea.value.slice(0, finding.start) + replacement + textarea.value.slice(finding.end);
+    onChange(next);
+    setSuggestions(null);
+    setSelectedWord("");
+    setDictionaryState("idle");
+    requestAnimationFrame(() => {
+      textarea.focus();
+      const caret = finding.start + replacement.length;
+      textarea.setSelectionRange(caret, caret);
+    });
+  };
 
   return (
     <div className="flex flex-col gap-1">
@@ -505,8 +878,12 @@ function MarkdownEditor({
             className={buttonClass}
             disabled={dictionaryState === "added"}
             onClick={() => {
-              void addWordToNativeDictionary(selectedWord, "en-US")
-                .then(() => setDictionaryState("added"))
+              void spelling
+                .addWord(selectedWord)
+                .then(() => {
+                  setDictionaryState("added");
+                  spelling.recheck();
+                })
                 .catch(() => setDictionaryState("error"));
             }}
           >
@@ -518,25 +895,179 @@ function MarkdownEditor({
           </button>
         ) : null}
       </div>
-      <textarea
-        ref={setTextareaRefs}
-        id={id ?? "markdown-editor"}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        rows={rows}
-        className="joi-field__textarea w-full min-w-0 resize-y p-3 font-mono"
-        style={{ minHeight: minHeight ? `${minHeight}px` : undefined, maxHeight: `${maxHeight}px` }}
-        onScroll={onScroll}
-        onKeyDown={onKeyDown}
-        spellCheck
-        lang="en-US"
-        onSelect={(event) => {
-          const target = event.currentTarget;
-          const selected = target.value.slice(target.selectionStart, target.selectionEnd).trim();
-          setSelectedWord(/^\S+$/.test(selected) ? selected : "");
-          setDictionaryState("idle");
-        }}
-      />
+      <div className="relative w-full">
+        {currentFindings.length ? (
+          <div className="absolute right-2 top-2 z-20 w-72 max-w-[calc(100%-1rem)]">
+            <button
+              type="button"
+              className={`joi-btn joi-btn--secondary joi-btn--sm flex w-full items-center justify-between gap-2 shadow ${
+                findingsPanelOpen ? "" : "opacity-25 hover:opacity-100 focus:opacity-100"
+              }`}
+              aria-label={`${currentFindings.length} ${chromeCopy.spellingFindingsLabel}`}
+              aria-expanded={findingsPanelOpen}
+              aria-controls={`${id ?? "markdown-editor"}-spelling-findings`}
+              onClick={() => setFindingsPanelOpen((open) => !open)}
+            >
+              <span className="truncate">{chromeCopy.spellingFindingsLabel}</span>
+              <span>{currentFindings.length}</span>
+              <span aria-hidden="true">{findingsPanelOpen ? "−" : "+"}</span>
+            </button>
+            <div
+              ref={findingsPanelRef}
+              id={`${id ?? "markdown-editor"}-spelling-findings`}
+              hidden={!findingsPanelOpen}
+              className="joi-border--default mt-1 max-h-64 overflow-y-auto rounded-lg border bg-white p-2 shadow-xl dark:bg-slate-800"
+            >
+              {suggestions ? (
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    className={`${buttonClass} self-start`}
+                    aria-label={chromeCopy.spellingFindingsLabel}
+                    onClick={() => {
+                      suggestionRequest.current += 1;
+                      setSuggestions(null);
+                    }}
+                  >
+                    <span aria-hidden="true">← </span>
+                    {chromeCopy.spellingFindingsLabel}
+                  </button>
+                  <div className="flex flex-col gap-2">
+                    <span className="joi-field__label">{suggestions.finding.word}</span>
+                    <div className="flex flex-wrap gap-2">
+                      {suggestions.values.map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          className={buttonClass}
+                          aria-label={`${chromeCopy.applySuggestionLabel} ${suggestion}`}
+                          onClick={() =>
+                            applySuggestion(suggestions.finding, suggestion, suggestions.source)
+                          }
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                      {selectedWord === suggestions.finding.word ? (
+                        <button
+                          type="button"
+                          className={buttonClass}
+                          onClick={() => {
+                            void spelling
+                              .addWord(suggestions.finding.word)
+                              .then(spelling.recheck)
+                              .catch(() => undefined);
+                          }}
+                        >
+                          {chromeCopy.dictionaryAdd}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <ul className="flex flex-col gap-1">
+                  {currentFindings.map((finding) => (
+                    <li key={`${finding.start}:${finding.end}`}>
+                      <button
+                        type="button"
+                        className={`${buttonClass} w-full`}
+                        onClick={() => chooseFinding(finding)}
+                      >
+                        {finding.word}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : null}
+        {currentFindings.length ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute z-0 overflow-hidden"
+            style={{
+              top: 1,
+              right: 1,
+              bottom: 1,
+              left: 1,
+            }}
+          >
+            <div
+              className="p-3 font-mono text-sm leading-5 whitespace-pre-wrap break-words text-transparent"
+              style={{
+                transform: `translateY(-${mirrorScrollTop}px)`,
+                paddingRight: `${12 + mirrorScrollbarGutter}px`,
+              }}
+            >
+              {renderSpellingMirror(value, currentFindings)}
+            </div>
+          </div>
+        ) : null}
+        <textarea
+          ref={setTextareaRefs}
+          id={id ?? "markdown-editor"}
+          value={value}
+          onChange={(event) => {
+            suggestionRequest.current += 1;
+            setSuggestions(null);
+            onChange(event.target.value);
+          }}
+          rows={rows}
+          className="joi-field__textarea relative z-10 w-full min-w-0 resize-y bg-transparent p-3 font-mono text-sm leading-5"
+          style={{
+            minHeight: minHeight ? `${minHeight}px` : undefined,
+            maxHeight: `${maxHeight}px`,
+            backgroundColor: "transparent",
+          }}
+          onScroll={(event) => {
+            setMirrorScrollTop(event.currentTarget.scrollTop);
+            onScroll?.(event);
+          }}
+          onKeyDown={onKeyDown}
+          onContextMenu={handleContextMenu}
+          spellCheck={false}
+          lang={spelling.preference.primary || "en-US"}
+          onCompositionStart={spelling.startComposition}
+          onCompositionEnd={spelling.endComposition}
+          onSelect={(event) => {
+            const target = event.currentTarget;
+            const selected = target.value.slice(target.selectionStart, target.selectionEnd).trim();
+            setSelectedWord(/^\S+$/.test(selected) ? selected : "");
+            setDictionaryState("idle");
+          }}
+        />
+      </div>
+      {spelling.state === "unavailable" ? (
+        <p role="status" className="joi-text--muted text-sm">
+          {chromeCopy.spellingUnavailable}
+        </p>
+      ) : null}
+      {menuError ? (
+        <p role="alert" className="joi-text--danger text-sm">
+          {chromeCopy.contextMenu?.clipboardError ?? "Clipboard access failed."}
+        </p>
+      ) : null}
+      {menuPosition && menuSnapshot ? (
+        <MarkdownContextMenu
+          x={menuPosition.x}
+          y={menuPosition.y}
+          labels={chromeCopy.contextMenu ?? DEFAULT_CHROME.contextMenu!}
+          hasSelection={menuSnapshot.end > menuSnapshot.start}
+          spellingWord={menuCorrectionWord || undefined}
+          suggestions={menuSuggestions}
+          canAddWord={
+            Boolean(menuCorrectionWord) && spelling.languages.includes(spelling.preference.primary)
+          }
+          languages={draftLanguages}
+          primaryLanguage={spelling.preference.primary}
+          additionalLanguages={spelling.preference.additional}
+          spellingEnabled={spelling.preference.enabled}
+          onAction={(action) => void runMenuAction(action)}
+          onClose={closeMenu}
+        />
+      ) : null}
     </div>
   );
 }

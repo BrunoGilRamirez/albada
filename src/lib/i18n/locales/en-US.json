@@ -10,6 +10,32 @@
       "fr-FR": "Français (France)",
       "saved": "Language preference saved. The app now uses {{language}}."
     },
+    "startup": {
+      "label": "Start Albada when I sign in to Windows",
+      "help": "Controls Albada's startup registration for this Windows account.",
+      "loading": "Checking Windows startup…",
+      "saving": "Updating Windows startup…",
+      "unsupported": "Startup is available in the installed Windows app.",
+      "loadFailed": "Could not check Windows startup.",
+      "saveFailed": "Could not update Windows startup."
+    },
+    "writingSpelling": {
+      "title": "Writing language and spelling",
+      "help": "Choose the dictionaries used to check Markdown drafts. Draft text stays on this device and is not saved with this preference.",
+      "enabled": "Check spelling in Markdown drafts",
+      "primary": "Primary writing language",
+      "additional": "Additional dictionaries",
+      "available": "Available languages",
+      "noAvailable": "No more languages are available.",
+      "removeAdditional": "Remove {{language}}",
+      "additionalLimitWarning": "You can choose up to three additional dictionaries. Remove one before adding another.",
+      "off": "Spellcheck is off",
+      "loading": "Loading writing languages…",
+      "unavailable": "A saved dictionary is not installed. Your text remains editable.",
+      "loadFailed": "Could not load Windows spelling languages.",
+      "saveFailed": "Could not save the writing language preference.",
+      "saved": "Writing language preference saved."
+    },
     "title": "Settings",
     "subtitle": "Workspace preferences, archived tasks, and backups.",
     "sections": {
@@ -17,7 +43,8 @@
       "commitments": "Fixed commitments",
       "availability": "Availability",
       "import": "Legacy import",
-      "notifications": "Notifications"
+      "notifications": "Notifications",
+      "analytics": "Analytics"
     },
     "workspace": {
       "label": "Workspace",
@@ -209,7 +236,8 @@
       "skip": "Skip",
       "snooze": "Snooze",
       "start": "Start",
-      "viewProgressDetails": "View progress details"
+      "viewProgressDetails": "View progress details",
+      "retry": "Retry"
     },
     "fields": {
       "priority": "Priority",
@@ -326,7 +354,33 @@
       "viewPreview": "Preview only",
       "dictionaryAdd": "Add to Windows dictionary",
       "dictionaryAdded": "Added to Windows dictionary",
-      "dictionaryError": "Could not update Windows dictionary"
+      "dictionaryError": "Could not update Windows dictionary",
+      "writingLanguageLabel": "Writing language",
+      "additionalLanguagesLabel": "Additional dictionaries",
+      "spellingOff": "Spellcheck off",
+      "spellingFindingsLabel": "Spelling suggestions",
+      "applySuggestionLabel": "Apply suggestion",
+      "spellingUnavailable": "Windows spelling is unavailable",
+      "contextMenu": {
+        "aria": "Markdown editor actions",
+        "cut": "Cut",
+        "copy": "Copy",
+        "paste": "Paste",
+        "selectAll": "Select all",
+        "bold": "Bold",
+        "italic": "Italic",
+        "link": "Link",
+        "list": "List",
+        "heading": "Heading",
+        "headingShortcutBold": "Ctrl+B",
+        "headingShortcutItalic": "Ctrl+I",
+        "headingShortcutLink": "Ctrl+K",
+        "clipboardError": "Clipboard access failed",
+        "corrections": "Corrections",
+        "addWord": "Add to dictionary",
+        "writingLanguage": "Writing language",
+        "spellingOff": "Off"
+      }
     },
     "export": {
       "format": "Format",
@@ -661,6 +715,7 @@
     }
   },
   "analytics": {
+    "backToSettings": "Back to Settings",
     "title": "Habit analytics",
     "subtitle": "Read-only history of your recurring routines.",
     "range": {
@@ -1047,7 +1102,8 @@
       "delivered": "Delivered",
       "snoozed": "Snoozed",
       "dismissed": "Dismissed",
-      "failed": "Failed"
+      "failed": "Failed",
+      "missed": "Missed"
     },
     "rule": {
       "formAria": "{{type}} reminder settings",

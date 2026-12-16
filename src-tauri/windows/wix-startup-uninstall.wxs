@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <ComponentGroup Id="AlbadaStartupCleanup">
+      <!-- Anchor the fragment into Tauri's generated MSI feature. This
+           idempotently targets the existing install directory and adds no
+           file or registry value of its own. -->
+      <Component Id="AlbadaStartupCleanupAnchor" Guid="{B934C37F-8C08-4B1D-9C3B-C7972D474B18}" Directory="INSTALLDIR">
+        <CreateFolder />
+      </Component>
+    </ComponentGroup>
+    <!-- Remove only Albada's per-user Run value on a full MSI uninstall.
+         Impersonation keeps the action in the uninstalling user's HKCU. -->
+    <CustomAction
+      Id="RemoveAlbadaStartupRegistration"
+      Directory="INSTALLDIR"
+      ExeCommand='"[SystemFolder]reg.exe" delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "Albada" /f'
+      Execute="deferred"
+      Impersonate="yes"
+      Return="ignore" />
+    <CustomActionRef Id="RemoveAlbadaStartupRegistration" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveAlbadaStartupRegistration" Before="RemoveFiles">
+        REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE
+      </Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

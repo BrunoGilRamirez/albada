@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
-import AnalyticsPage from "@/app/analytics/page";
+import AnalyticsPage from "@/app/settings/analytics/page";
 import {
   cancelBlock,
   completeBlock,

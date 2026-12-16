@@ -64,6 +64,10 @@ const scheduledDelivery: NotificationDelivery = {
   error_message: null,
   created_at: "2026-10-05T08:00:00Z",
   cycle_key: null,
+  reviewed_at: null,
+  desktop_claimed_at: null,
+  relevance_until: null,
+  event_kind: null,
 };
 
 const deliveredDelivery: NotificationDelivery = {
@@ -101,6 +105,10 @@ const backupDelivery: NotificationDelivery = {
   error_message: null,
   created_at: "2026-10-05T08:59:00Z",
   cycle_key: "2026-10-05T09:00:00Z",
+  reviewed_at: null,
+  desktop_claimed_at: null,
+  relevance_until: null,
+  event_kind: null,
 };
 
 // Synthetic targeted deliveries (Phase 8.7.5): a task, a block, and a

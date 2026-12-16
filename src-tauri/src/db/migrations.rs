@@ -315,21 +315,22 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn runtime_head_is_one_canonical_migration() {
-        assert_eq!(migration_head().expect("read migration head"), 1);
+    fn runtime_head_is_two_canonical_migrations() {
+        assert_eq!(migration_head().expect("read migration head"), 2);
         assert_eq!(
             MIGRATIONS.len(),
-            1,
+            2,
             "archive is not a runtime migration set"
         );
         assert_eq!(MIGRATIONS[0].0, "001_initial_schema.sql");
+        assert_eq!(MIGRATIONS[1].0, "002_notification_relevance_and_review.sql");
         assert_eq!(
             migration_files()
                 .expect("discover runtime migrations")
                 .iter()
                 .map(|(version, _, _)| *version)
                 .collect::<Vec<_>>(),
-            vec![1]
+            vec![1, 2]
         );
     }
 
@@ -384,8 +385,12 @@ mod tests {
                 .execute_batch(&sql)
                 .expect("apply archived migration to empty in-memory database");
         }
+        let baseline_001 = Connection::open_in_memory().expect("open baseline 001 database");
+        baseline_001
+            .execute_batch(MIGRATIONS[0].1)
+            .expect("apply canonical 001 schema");
         assert_eq!(
-            schema_objects(&baseline).expect("snapshot baseline schema"),
+            schema_objects(&baseline_001).expect("snapshot baseline 001 schema"),
             schema_objects(&historical).expect("snapshot historical schema"),
             "baseline tables, columns, defaults, constraints, indexes, and triggers match archived history"
         );
@@ -400,7 +405,13 @@ mod tests {
             rows.collect::<Result<_, _>>()
                 .expect("collect applied migrations")
         };
-        assert_eq!(recorded, vec![(1, "001_initial_schema.sql".to_owned())]);
+        assert_eq!(
+            recorded,
+            vec![
+                (1, "001_initial_schema.sql".to_owned()),
+                (2, "002_notification_relevance_and_review.sql".to_owned())
+            ]
+        );
     }
 
     #[test]
@@ -417,7 +428,83 @@ mod tests {
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM _migrations", [], |row| row.get(0))
             .expect("count migration markers");
-        assert_eq!(count, 1);
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn migration_002_preserves_001_delivery_rows_and_is_idempotent_after_reopen() {
+        let path = std::env::temp_dir().join(format!(
+            "albada-notification-migration-{}.sqlite",
+            crate::id::new_uuid()
+        ));
+        {
+            let legacy = Connection::open(&path).expect("open 001 fixture database");
+            legacy
+                .pragma_update(None, "foreign_keys", "ON")
+                .expect("enable foreign keys");
+            legacy
+                .execute_batch(MIGRATIONS[0].1)
+                .expect("apply 001 fixture schema");
+            legacy
+                .execute_batch(
+                    "CREATE TABLE _migrations (
+                         version INTEGER PRIMARY KEY,
+                         name TEXT NOT NULL,
+                         applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+                     );
+                     INSERT INTO _migrations (version, name)
+                     VALUES (1, '001_initial_schema.sql');
+                     INSERT INTO workspaces (id, name, created_at, updated_at)
+                     VALUES ('w1', 'Synthetic', '2026-01-01', '2026-01-01');
+                     INSERT INTO notification_deliveries (
+                         id, workspace_id, delivery_kind, scheduled_at, status,
+                         channel, safe_message, created_at
+                     ) VALUES
+                         ('old-terminal', 'w1', 'backup', '2026-01-01T09:00:00Z',
+                          'failed', 'desktop', 'Safe', '2026-01-01T09:00:00Z'),
+                         ('future-pending', 'w1', 'backup', '2099-01-01T09:00:00Z',
+                          'scheduled', 'desktop', 'Safe', '2026-01-01T09:00:00Z');",
+                )
+                .expect("seed synthetic legacy deliveries");
+            run_migrations(&legacy).expect("apply migration 002");
+            let columns = [
+                "reviewed_at",
+                "desktop_claimed_at",
+                "relevance_until",
+                "event_kind",
+            ];
+            for column in columns {
+                assert!(column_exists(&legacy, "notification_deliveries", column)
+                    .expect("check added notification column"));
+            }
+        }
+
+        let reopened = Connection::open(&path).expect("reopen migrated database");
+        crate::db::connection::configure(&reopened).expect("configure reopened database");
+        run_migrations(&reopened).expect("rerun migrations after reopen");
+        let preserved: Vec<(String, String)> = {
+            let mut statement = reopened
+                .prepare("SELECT id, status FROM notification_deliveries ORDER BY id")
+                .expect("prepare preserved notification query");
+            let rows = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .expect("query preserved notifications");
+            rows.collect::<Result<_, _>>()
+                .expect("collect preserved notifications")
+        };
+        assert_eq!(
+            preserved,
+            vec![
+                ("future-pending".to_owned(), "scheduled".to_owned()),
+                ("old-terminal".to_owned(), "failed".to_owned())
+            ]
+        );
+        let migration_count: i64 = reopened
+            .query_row("SELECT COUNT(*) FROM _migrations", [], |row| row.get(0))
+            .expect("count applied migrations");
+        assert_eq!(migration_count, 2);
+        drop(reopened);
+        std::fs::remove_file(path).expect("remove synthetic migration database");
     }
 
     #[test]
@@ -465,7 +552,18 @@ mod tests {
     fn compatible_consolidated_legacy_database_is_adopted_without_touching_records() {
         let conn = Connection::open_in_memory().expect("open in-memory connection");
         crate::db::connection::configure(&conn).expect("configure in-memory connection");
-        run_migrations(&conn).expect("apply canonical baseline");
+        conn.execute_batch(MIGRATIONS[0].1)
+            .expect("apply original 001 schema");
+        conn.execute_batch(
+            "CREATE TABLE _migrations (
+                 version INTEGER PRIMARY KEY,
+                 name TEXT NOT NULL,
+                 applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+             );
+             INSERT INTO _migrations (version, name)
+             VALUES (1, '001_initial_schema.sql');",
+        )
+        .expect("record original 001 schema");
         conn.execute(
             "INSERT INTO workspaces (id, name, created_at, updated_at)
              VALUES ('w1', 'Synthetic workspace', '2026-01-01', '2026-01-01')",
@@ -491,7 +589,7 @@ mod tests {
                 row.get(0)
             })
             .expect("read preserved record");
-        assert_eq!(migration_count, 1);
+        assert_eq!(migration_count, 2);
         assert_eq!(workspace_name, "Synthetic workspace");
     }
 

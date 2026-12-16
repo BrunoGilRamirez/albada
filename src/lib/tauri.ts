@@ -81,6 +81,17 @@ export function markStartupPhase(phase: FrontendStartupPhase, command?: string):
  * not consume the once-per-session first-invoke mark.
  */
 const DIAGNOSTIC_COMMANDS = new Set(["report_frontend_error", "report_frontend_startup"]);
+const PRIVATE_TEXT_COMMANDS = new Set([
+  "check_markdown_spelling",
+  "suggest_spellings",
+  "add_word_to_native_dictionary",
+]);
+
+function safeErrorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" && /^[A-Z_]{2,32}$/.test(code) ? code : undefined;
+}
 
 let firstInvokeMarked = false;
 
@@ -90,13 +101,16 @@ export async function invoke<T>(command: string, payload?: unknown): Promise<T> 
     // Static command label only; never the payload (which may hold user data).
     markStartupPhase("first-invoke", command);
   }
-  logger.debug(`command`, { command, payload });
+  const privateText = PRIVATE_TEXT_COMMANDS.has(command);
+  if (privateText) logger.debug("command", { command });
+  else logger.debug(`command`, { command, payload });
   try {
     const result = await tauriInvoke<T>(command, payload as Record<string, unknown> | undefined);
     logger.debug(`command:ok`, command);
     return result;
   } catch (error) {
-    logger.error(`command:failed`, { command, raw: describeError(error), error });
+    if (privateText) logger.error("command:failed", { command, code: safeErrorCode(error) });
+    else logger.error(`command:failed`, { command, raw: describeError(error), error });
     throw new CommandInvocationError(command, error);
   }
 }

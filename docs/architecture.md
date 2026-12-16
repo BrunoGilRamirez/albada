@@ -61,6 +61,17 @@ React UI -> typed Tauri command boundary -> Rust domain / repositories -> SQLite
   explicitly through app operations.
 - On first start the app creates the database, applies the baseline schema,
   and leaves safe defaults to be seeded on first use.
+- Notification delivery history is extended by versioned migrations. A delivery
+  may be marked `missed` after its desktop relevance window expires; reviewing
+  it records `reviewed_at` on the same history row. `delivered_at` remains the
+  time an accepted Windows toast was acknowledged. `desktop_claimed_at`,
+  `relevance_until`, and `event_kind` support durable delivery eligibility and
+  use UTC RFC3339 timestamps; they never contain notification body text.
+- Workspace preferences live in `workspaces.settings_json` and are merged by
+  the Rust settings domain while preserving unknown keys. Writing spellcheck
+  stores only enabled state and language tags there; draft text and per-entry
+  language overrides are never persisted. This preference needs no SQLite
+  migration.
 
 ## Domain Boundaries
 

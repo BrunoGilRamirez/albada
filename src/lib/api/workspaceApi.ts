@@ -1,6 +1,7 @@
+import { z } from "zod";
 import { dedupeInFlight, invoke } from "../tauri";
 import type { WorkspaceLocalePreference } from "../i18n/locale";
-import type { BackupReminderPreference, Workspace } from "../types";
+import type { BackupReminderPreference, Workspace, WritingSpellingPreference } from "../types";
 
 export interface CreateWorkspaceInput {
   name: string;
@@ -14,6 +15,14 @@ export interface UpdateBackupReminderPreferenceInput {
   enabled: boolean;
   interval_days: number;
 }
+
+export type { WritingSpellingPreference };
+
+const writingSpellingPreferenceSchema = z.object({
+  enabled: z.boolean(),
+  primary: z.string().min(1).max(35),
+  additional: z.array(z.string().min(1).max(35)).max(3),
+});
 
 export function createWorkspace(input: CreateWorkspaceInput): Promise<Workspace> {
   return invoke<Workspace>("create_workspace", { dto: input });
@@ -74,4 +83,21 @@ export function updateBackupReminderPreference(
     workspaceId,
     dto: input,
   });
+}
+
+export function getWritingSpellingPreference(
+  workspaceId: string,
+): Promise<WritingSpellingPreference | null> {
+  return invoke<unknown>("get_writing_spelling_preference", { workspaceId }).then((value) =>
+    value === null ? null : writingSpellingPreferenceSchema.parse(value),
+  );
+}
+
+export function setWritingSpellingPreference(
+  workspaceId: string,
+  preference: WritingSpellingPreference,
+): Promise<WritingSpellingPreference> {
+  return invoke<unknown>("set_writing_spelling_preference", { workspaceId, preference }).then(
+    (value) => writingSpellingPreferenceSchema.parse(value),
+  );
 }

@@ -38,6 +38,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import MarkdownEditor, { HEADING_LEVELS, type MarkdownEditorChrome } from "./MarkdownEditor";
+import type { MarkdownContextMenuLabels } from "./MarkdownContextMenu";
 import MarkdownPreview from "./MarkdownPreview";
 
 interface MarkdownFieldProps {
@@ -91,6 +92,35 @@ export function useMarkdownEditorChrome(): MarkdownEditorChrome {
     dictionaryAdd: t("common.markdown.dictionaryAdd"),
     dictionaryAdded: t("common.markdown.dictionaryAdded"),
     dictionaryError: t("common.markdown.dictionaryError"),
+    writingLanguageLabel: t("common.markdown.writingLanguageLabel"),
+    additionalLanguagesLabel: t("common.markdown.additionalLanguagesLabel"),
+    spellingOff: t("common.markdown.spellingOff"),
+    spellingFindingsLabel: t("common.markdown.spellingFindingsLabel"),
+    applySuggestionLabel: t("common.markdown.applySuggestionLabel"),
+    spellingUnavailable: t("common.markdown.spellingUnavailable"),
+    contextMenu: {
+      aria: t("common.markdown.contextMenu.aria"),
+      cut: t("common.markdown.contextMenu.cut"),
+      copy: t("common.markdown.contextMenu.copy"),
+      paste: t("common.markdown.contextMenu.paste"),
+      selectAll: t("common.markdown.contextMenu.selectAll"),
+      bold: t("common.markdown.contextMenu.bold"),
+      italic: t("common.markdown.contextMenu.italic"),
+      link: t("common.markdown.contextMenu.link"),
+      list: t("common.markdown.contextMenu.list"),
+      heading: t("common.markdown.contextMenu.heading"),
+      headingLevels: HEADING_LEVELS.map((level) =>
+        t("common.markdown.headingOption", { level, markers: "#".repeat(level) }),
+      ),
+      boldShortcut: t("common.markdown.contextMenu.headingShortcutBold"),
+      italicShortcut: t("common.markdown.contextMenu.headingShortcutItalic"),
+      linkShortcut: t("common.markdown.contextMenu.headingShortcutLink"),
+      clipboardError: t("common.markdown.contextMenu.clipboardError"),
+      corrections: t("common.markdown.contextMenu.corrections"),
+      addWord: t("common.markdown.contextMenu.addWord"),
+      writingLanguage: t("common.markdown.contextMenu.writingLanguage"),
+      spellingOff: t("common.markdown.contextMenu.spellingOff"),
+    } satisfies MarkdownContextMenuLabels,
   };
 }
 

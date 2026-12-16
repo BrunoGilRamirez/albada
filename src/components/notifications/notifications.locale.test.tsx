@@ -91,6 +91,10 @@ function scheduledDelivery(overrides: Partial<NotificationDelivery> = {}): Notif
     error_message: null,
     created_at: "2026-10-05T08:00:00Z",
     cycle_key: null,
+    reviewed_at: null,
+    desktop_claimed_at: null,
+    relevance_until: null,
+    event_kind: null,
     ...overrides,
   };
 }

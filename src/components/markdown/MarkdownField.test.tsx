@@ -73,10 +73,10 @@ describe("MarkdownField shared editor/preview pattern", () => {
 
     expect(split).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(editor);
-    expect(textarea.parentElement?.parentElement).not.toHaveClass("hidden");
+    expect(textarea.parentElement?.parentElement?.parentElement).not.toHaveClass("hidden");
     expect(region.parentElement).toHaveClass("hidden");
     fireEvent.click(preview);
-    expect(textarea.parentElement?.parentElement).toHaveClass("hidden");
+    expect(textarea.parentElement?.parentElement?.parentElement).toHaveClass("hidden");
     expect(region.parentElement).not.toHaveClass("hidden");
     fireEvent.click(split);
     expect(split).toHaveAttribute("aria-pressed", "true");

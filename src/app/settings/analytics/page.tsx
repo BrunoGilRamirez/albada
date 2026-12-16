@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import AnalyticsSeriesCard from "@/components/analytics/AnalyticsSeriesCard";
 import PageContainer from "@/components/navigation/PageContainer";
@@ -120,6 +120,9 @@ function AnalyticsPage() {
 
   return (
     <PageContainer>
+      <Link to="/settings" className="joi-text--muted mb-2 inline-block text-sm hover:underline">
+        {t("analytics.backToSettings")}
+      </Link>
       <h1 className="text-2xl font-semibold">{t("analytics.title")}</h1>
       <p className="joi-text--muted mt-1 text-sm">{t("analytics.subtitle")}</p>
 

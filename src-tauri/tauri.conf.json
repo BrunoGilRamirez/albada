@@ -43,7 +43,9 @@
     ],
     "windows": {
       "wix": {
-        "language": "en-US"
+        "language": "en-US",
+        "fragmentPaths": ["windows/wix-startup-uninstall.wxs"],
+        "componentGroupRefs": ["AlbadaStartupCleanup"]
       },
       "nsis": {
         "languages": ["English"],

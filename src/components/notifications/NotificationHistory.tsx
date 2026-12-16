@@ -40,6 +40,7 @@ const STATUS_TEXT_CLASSES: Record<NotificationDeliveryStatus, string> = {
   snoozed: "joi-text--info",
   dismissed: "joi-text--muted",
   failed: "joi-text--danger",
+  missed: "joi-text--muted",
 };
 
 /**

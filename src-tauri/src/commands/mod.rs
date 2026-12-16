@@ -24,6 +24,7 @@ pub mod quarter;
 pub mod quarter_focus;
 pub mod reminder_rules;
 pub mod session;
+pub mod startup;
 pub mod task;
 pub mod therapy;
 pub mod therapy_reference;

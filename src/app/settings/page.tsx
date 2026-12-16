@@ -5,6 +5,8 @@ import PageContainer from "@/components/navigation/PageContainer";
 import BackupReminderForm from "@/components/settings/BackupReminderForm";
 import DiagnosticsSection from "@/components/settings/DiagnosticsSection";
 import LanguageSelector from "@/components/settings/LanguageSelector";
+import StartupPreference from "@/components/settings/StartupPreference";
+import WritingSpellingPreference from "@/components/settings/WritingSpellingPreference";
 import { listArchivedTasks, restoreArchivedTask } from "../../lib/api/taskApi";
 import { deleteBackup, listBackups, restoreBackup, validateBackup } from "../../lib/api/backupApi";
 import {
@@ -239,6 +241,12 @@ function SettingsPage() {
         >
           {t("settings.sections.notifications")}
         </Link>
+        <Link
+          to="/settings/analytics"
+          className="joi-btn joi-btn--secondary rounded-md border px-3 py-1.5 text-sm"
+        >
+          {t("settings.sections.analytics")}
+        </Link>
       </nav>
 
       {error ? (
@@ -271,6 +279,8 @@ function SettingsPage() {
         </div>
 
         <LanguageSelector />
+        <StartupPreference />
+        <WritingSpellingPreference workspaceId={workspaceId} />
 
         <div>
           <label htmlFor="warning-window" className="joi-field__label block">

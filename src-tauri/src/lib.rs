@@ -10,6 +10,8 @@ pub mod id;
 pub mod import;
 pub mod logging;
 pub mod repos;
+pub mod spellcheck;
+pub mod startup;
 pub mod state;
 #[cfg(test)]
 pub mod test_utils;
@@ -21,6 +23,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_os::init())
         .setup(|app| {
             use tauri::Manager;
@@ -29,6 +32,21 @@ pub fn run() {
             crate::logging::install_panic_hook(&data_dir);
             let _ = crate::logging::init(&data_dir);
             log::info!("Albada starting; data dir: {:?}", data_dir);
+
+            // First-launch startup registration and the per-user marker are
+            // independent of SQLite. Every error is handled without `?` so a
+            // startup registration problem cannot abort logging or database
+            // setup.
+            match crate::startup::native_service(app.handle()) {
+                Ok(service) => {
+                    match service.initialize_startup() {
+                        Ok(state) => log::info!("Startup registration state: {state:?}"),
+                        Err(error) => log::warn!("Startup initialization failed: {error}"),
+                    }
+                    app.manage(service);
+                }
+                Err(error) => log::warn!("Startup service unavailable: {error}"),
+            }
 
             let db_path = crate::db::path::database_path(app.handle())?;
             let db = crate::state::Db::open(&db_path)?;
@@ -61,7 +79,11 @@ pub fn run() {
             commands::workspace::get_warning_window,
             commands::workspace::update_warning_window,
             commands::workspace::get_backup_reminder_preference,
+            commands::startup::get_startup_state,
+            commands::startup::set_startup_enabled,
             commands::workspace::update_backup_reminder_preference,
+            commands::workspace::get_writing_spelling_preference,
+            commands::workspace::set_writing_spelling_preference,
             commands::year_theme::create_year_theme,
             commands::year_theme::get_year_theme,
             commands::year_theme::list_year_themes,
@@ -188,6 +210,9 @@ pub fn run() {
             commands::journal_reference::remove_journal_reference,
             commands::journal_reference::list_references_for_entry,
             commands::markdown::add_word_to_native_dictionary,
+            commands::markdown::list_spelling_languages,
+            commands::markdown::check_markdown_spelling,
+            commands::markdown::suggest_spellings,
             commands::export::create_export_job,
             commands::export::list_export_jobs,
             commands::export::delete_export_job,

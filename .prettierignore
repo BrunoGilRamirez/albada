@@ -13,3 +13,5 @@ dist/
 coverage/
 src-tauri/target/
 src-tauri/gen/
+# WiX XML is validated by candle/light rather than Prettier's JS/JSON parsers.
+src-tauri/windows/*.wxs

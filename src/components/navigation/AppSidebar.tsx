@@ -18,7 +18,6 @@ const NAV_ITEMS: NavigationItem[] = [
   { to: "/tasks", labelKey: "tasks" },
   { to: "/journal", labelKey: "journal" },
   { to: "/therapy", labelKey: "therapy" },
-  { to: "/analytics", labelKey: "analytics" },
   { to: "/settings", labelKey: "settings" },
 ];
 

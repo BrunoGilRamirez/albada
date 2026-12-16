@@ -2,14 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import SettingsPage from "@/app/settings/page";
+import { getStartupState, setStartupEnabled } from "@/lib/api/startupApi";
 import { createBackup, listBackups, restoreBackup, validateBackup } from "@/lib/api/backupApi";
 import { getEnvironmentDiagnostics } from "@/lib/api/diagnosticsApi";
 import { exportTemplateCapability } from "@/lib/api/exportApi";
 import { listArchivedTasks, restoreArchivedTask } from "@/lib/api/taskApi";
+import { listSpellingLanguages } from "@/lib/api/markdownApi";
 import {
   ensureDefaultWorkspace,
   getBackupReminderPreference,
   getWarningWindow,
+  getWritingSpellingPreference,
+  setWritingSpellingPreference,
   updateBackupReminderPreference,
   updateWarningWindow,
 } from "@/lib/api/workspaceApi";
@@ -20,6 +24,11 @@ vi.mock("@/lib/api/backupApi", () => ({
   listBackups: vi.fn(),
   restoreBackup: vi.fn(),
   validateBackup: vi.fn(),
+}));
+
+vi.mock("@/lib/api/startupApi", () => ({
+  getStartupState: vi.fn(),
+  setStartupEnabled: vi.fn(),
 }));
 
 vi.mock("@/lib/api/taskApi", () => ({
@@ -35,10 +44,14 @@ vi.mock("@/lib/api/diagnosticsApi", () => ({
   getEnvironmentDiagnostics: vi.fn(),
 }));
 
+vi.mock("@/lib/api/markdownApi", () => ({ listSpellingLanguages: vi.fn() }));
+
 vi.mock("@/lib/api/workspaceApi", () => ({
   ensureDefaultWorkspace: vi.fn(),
   getBackupReminderPreference: vi.fn(),
   getWarningWindow: vi.fn(),
+  getWritingSpellingPreference: vi.fn(),
+  setWritingSpellingPreference: vi.fn(),
   updateBackupReminderPreference: vi.fn(),
   updateWarningWindow: vi.fn(),
   updateWorkspaceLocale: vi.fn(),
@@ -121,22 +134,34 @@ describe("SettingsPage backup restore", () => {
     vi.mocked(restoreArchivedTask).mockReset();
     vi.mocked(ensureDefaultWorkspace).mockReset();
     vi.mocked(getWarningWindow).mockReset();
+    vi.mocked(getWritingSpellingPreference).mockReset();
+    vi.mocked(setWritingSpellingPreference).mockReset();
+    vi.mocked(listSpellingLanguages).mockReset();
     vi.mocked(updateWarningWindow).mockReset();
     vi.mocked(getBackupReminderPreference).mockReset();
     vi.mocked(updateBackupReminderPreference).mockReset();
     vi.mocked(exportTemplateCapability).mockReset();
     vi.mocked(getEnvironmentDiagnostics).mockReset();
+    vi.mocked(getStartupState).mockReset();
+    vi.mocked(setStartupEnabled).mockReset();
 
     vi.mocked(ensureDefaultWorkspace).mockResolvedValue({ id: "w1" } as never);
     vi.mocked(listArchivedTasks).mockResolvedValue([]);
     vi.mocked(listBackups).mockResolvedValue([backup]);
     vi.mocked(getWarningWindow).mockResolvedValue(3);
+    vi.mocked(getWritingSpellingPreference).mockResolvedValue(null);
+    vi.mocked(setWritingSpellingPreference).mockImplementation(
+      async (_workspaceId, preference) => preference,
+    );
+    vi.mocked(listSpellingLanguages).mockResolvedValue(["en-US", "es-ES"]);
     vi.mocked(getBackupReminderPreference).mockResolvedValue(defaultPreference);
     vi.mocked(createBackup).mockResolvedValue(backup);
     vi.mocked(validateBackup).mockResolvedValue(validResult);
     vi.mocked(restoreBackup).mockResolvedValue({ id: "w1" } as never);
     vi.mocked(exportTemplateCapability).mockResolvedValue(capabilityFixture as never);
     vi.mocked(getEnvironmentDiagnostics).mockResolvedValue(diagnosticsFixture as never);
+    vi.mocked(getStartupState).mockResolvedValue("disabled");
+    vi.mocked(setStartupEnabled).mockResolvedValue("enabled");
     vi.spyOn(window, "confirm").mockReturnValue(false);
   });
 

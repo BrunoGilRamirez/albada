@@ -10,6 +10,32 @@
       "fr-FR": "Français (France)",
       "saved": "Spracheinstellung gespeichert. Die App verwendet jetzt {{language}}."
     },
+    "startup": {
+      "label": "Albada beim Anmelden bei Windows starten",
+      "help": "Steuert den Autostart von Albada für dieses Windows-Konto.",
+      "loading": "Windows-Autostart wird geprüft…",
+      "saving": "Windows-Autostart wird aktualisiert…",
+      "unsupported": "Der Autostart ist in der installierten Windows-App verfügbar.",
+      "loadFailed": "Windows-Autostart konnte nicht geprüft werden.",
+      "saveFailed": "Windows-Autostart konnte nicht aktualisiert werden."
+    },
+    "writingSpelling": {
+      "title": "Schreibsprache und Rechtschreibung",
+      "help": "Wählen Sie Wörterbücher für Markdown-Entwürfe. Der Text bleibt auf diesem Gerät und wird nicht mit dieser Einstellung gespeichert.",
+      "enabled": "Rechtschreibung in Markdown-Entwürfen prüfen",
+      "primary": "Primäre Schreibsprache",
+      "additional": "Weitere Wörterbücher",
+      "available": "Verfügbare Sprachen",
+      "noAvailable": "Keine weiteren Sprachen verfügbar.",
+      "removeAdditional": "{{language}} entfernen",
+      "additionalLimitWarning": "Sie können bis zu drei zusätzliche Wörterbücher auswählen. Entfernen Sie eines, bevor Sie ein weiteres hinzufügen.",
+      "off": "Rechtschreibprüfung ist aus",
+      "loading": "Schreibsprachen werden geladen…",
+      "unavailable": "Ein gespeichertes Wörterbuch ist nicht installiert. Der Text bleibt bearbeitbar.",
+      "loadFailed": "Windows-Schreibsprachen konnten nicht geladen werden.",
+      "saveFailed": "Die Schreibsprache konnte nicht gespeichert werden.",
+      "saved": "Schreibsprache gespeichert."
+    },
     "title": "Einstellungen",
     "subtitle": "Arbeitsbereichseinstellungen, archivierte Aufgaben und Sicherungen.",
     "sections": {
@@ -17,7 +43,8 @@
       "commitments": "Feste Termine",
       "availability": "Verfügbarkeit",
       "import": "Legacy-Import",
-      "notifications": "Benachrichtigungen"
+      "notifications": "Benachrichtigungen",
+      "analytics": "Analysen"
     },
     "workspace": {
       "label": "Arbeitsbereich",
@@ -209,7 +236,8 @@
       "skip": "Überspringen",
       "snooze": "Schlummern",
       "start": "Starten",
-      "viewProgressDetails": "Fortschrittsdetails anzeigen"
+      "viewProgressDetails": "Fortschrittsdetails anzeigen",
+      "retry": "Erneut versuchen"
     },
     "fields": {
       "priority": "Priorität",
@@ -326,7 +354,33 @@
       "viewPreview": "Nur Vorschau",
       "dictionaryAdd": "Zum Windows-Wörterbuch hinzufügen",
       "dictionaryAdded": "Zum Windows-Wörterbuch hinzugefügt",
-      "dictionaryError": "Windows-Wörterbuch konnte nicht aktualisiert werden"
+      "dictionaryError": "Windows-Wörterbuch konnte nicht aktualisiert werden",
+      "writingLanguageLabel": "Schreibsprache",
+      "additionalLanguagesLabel": "Weitere Wörterbücher",
+      "spellingOff": "Rechtschreibung aus",
+      "spellingFindingsLabel": "Rechtschreibvorschläge",
+      "applySuggestionLabel": "Vorschlag übernehmen",
+      "spellingUnavailable": "Windows-Rechtschreibung ist nicht verfügbar",
+      "contextMenu": {
+        "aria": "Markdown-Editoraktionen",
+        "cut": "Ausschneiden",
+        "copy": "Kopieren",
+        "paste": "Einfügen",
+        "selectAll": "Alles auswählen",
+        "bold": "Fett",
+        "italic": "Kursiv",
+        "link": "Link",
+        "list": "Liste",
+        "heading": "Überschrift",
+        "headingShortcutBold": "Strg+B",
+        "headingShortcutItalic": "Strg+I",
+        "headingShortcutLink": "Strg+K",
+        "clipboardError": "Zwischenablagezugriff fehlgeschlagen",
+        "corrections": "Korrekturen",
+        "addWord": "Zum Wörterbuch hinzufügen",
+        "writingLanguage": "Schreibsprache",
+        "spellingOff": "Aus"
+      }
     },
     "export": {
       "format": "Format",
@@ -661,6 +715,7 @@
     }
   },
   "analytics": {
+    "backToSettings": "Zurück zu den Einstellungen",
     "title": "Gewohnheitsanalyse",
     "subtitle": "Schreibgeschützte Historie deiner wiederkehrenden Routinen.",
     "range": {
@@ -1047,7 +1102,8 @@
       "delivered": "Zugestellt",
       "snoozed": "Geschummert",
       "dismissed": "Ausgeblendet",
-      "failed": "Fehlgeschlagen"
+      "failed": "Fehlgeschlagen",
+      "missed": "Verpasst"
     },
     "rule": {
       "formAria": "Einstellungen für {{type}}-Erinnerungen",

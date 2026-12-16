@@ -37,6 +37,8 @@ pub const DEFAULT_DEADLINE_NOTIFICATION_WINDOW_DAYS: u32 = 3;
 pub const DEFAULT_PREFERRED_NOTIFICATION_TIME: &str = "09:00";
 pub const DEFAULT_QUIET_HOURS_START: &str = "22:00";
 pub const DEFAULT_QUIET_HOURS_END: &str = "07:00";
+/// A desktop event remains eligible for two minutes after its source slot.
+pub const DESKTOP_GRACE_SECONDS: i64 = 120;
 
 /// Exact English seed values identify application defaults. Any changed value
 /// is user-configured and remains verbatim.
@@ -481,6 +483,57 @@ pub enum NotificationDeliveryStatus {
     Snoozed,
     Dismissed,
     Failed,
+    Missed,
+}
+
+/// Native source slot kind used to decide whether a desktop event is still
+/// relevant. It is independent of the lock-screen-safe message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationEventKind {
+    BlockStart,
+    BlockBoundary,
+    BlockOverrun,
+    PreferredSlot,
+    RuleWindow,
+    Snooze,
+    BackupSlot,
+    DeadlineSummary,
+}
+
+impl NotificationEventKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BlockStart => "block_start",
+            Self::BlockBoundary => "block_boundary",
+            Self::BlockOverrun => "block_overrun",
+            Self::PreferredSlot => "preferred_slot",
+            Self::RuleWindow => "rule_window",
+            Self::Snooze => "snooze",
+            Self::BackupSlot => "backup_slot",
+            Self::DeadlineSummary => "deadline_summary",
+        }
+    }
+}
+
+impl std::str::FromStr for NotificationEventKind {
+    type Err = AppError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "block_start" => Ok(Self::BlockStart),
+            "block_boundary" => Ok(Self::BlockBoundary),
+            "block_overrun" => Ok(Self::BlockOverrun),
+            "preferred_slot" => Ok(Self::PreferredSlot),
+            "rule_window" => Ok(Self::RuleWindow),
+            "snooze" => Ok(Self::Snooze),
+            "backup_slot" => Ok(Self::BackupSlot),
+            "deadline_summary" => Ok(Self::DeadlineSummary),
+            _ => Err(AppError::validation(
+                "The notification event kind is invalid.",
+            )),
+        }
+    }
 }
 
 /// Origin category for a workspace-scoped notification history row. Backup is
@@ -528,6 +581,7 @@ impl NotificationDeliveryStatus {
             Self::Snoozed => "snoozed",
             Self::Dismissed => "dismissed",
             Self::Failed => "failed",
+            Self::Missed => "missed",
         }
     }
 }
@@ -542,6 +596,7 @@ impl std::str::FromStr for NotificationDeliveryStatus {
             "snoozed" => Ok(Self::Snoozed),
             "dismissed" => Ok(Self::Dismissed),
             "failed" => Ok(Self::Failed),
+            "missed" => Ok(Self::Missed),
             _ => Err(AppError::validation(
                 "The notification delivery status is invalid.",
             )),
@@ -571,6 +626,14 @@ pub struct NotificationDelivery {
     /// Backup-reminder cycle key (effective scheduled slot). Always `None`
     /// for rule deliveries.
     pub cycle_key: Option<String>,
+    /// Timestamp when a missed history row was reviewed in-app.
+    pub reviewed_at: Option<DateTime<Utc>>,
+    /// Durable claim timestamp before handoff to the desktop notification API.
+    pub desktop_claimed_at: Option<DateTime<Utc>>,
+    /// Exclusive end of the event's desktop-delivery relevance window.
+    pub relevance_until: Option<DateTime<Utc>>,
+    /// Source event discriminator; never derived from the privacy-safe message.
+    pub event_kind: Option<NotificationEventKind>,
 }
 
 /// Parsed, validated filters for the delivery-history listing (Phase 8.4).
@@ -692,10 +755,37 @@ pub fn schedule_notification(
     message: &str,
     scheduled_at: DateTime<Utc>,
 ) -> Result<NotificationDelivery, AppError> {
+    schedule_notification_in_slot(
+        conn,
+        rule,
+        target,
+        message,
+        scheduled_at,
+        scheduled_at + chrono::Duration::seconds(DESKTOP_GRACE_SECONDS),
+        NotificationEventKind::PreferredSlot,
+        scheduled_at,
+    )
+}
+
+fn schedule_notification_in_slot(
+    conn: &rusqlite::Connection,
+    rule: &ReminderRule,
+    target: Option<&NotificationTarget>,
+    message: &str,
+    scheduled_at: DateTime<Utc>,
+    relevance_until: DateTime<Utc>,
+    event_kind: NotificationEventKind,
+    now: DateTime<Utc>,
+) -> Result<NotificationDelivery, AppError> {
     if message.trim().is_empty() {
         return Err(AppError::validation("A notification message is required."));
     }
 
+    let status = if now < relevance_until {
+        NotificationDeliveryStatus::Scheduled
+    } else {
+        NotificationDeliveryStatus::Missed
+    };
     let delivery = NotificationDelivery {
         id: crate::id::new_uuid(),
         workspace_id: rule.workspace_id.clone(),
@@ -704,15 +794,134 @@ pub fn schedule_notification(
         target: target.cloned(),
         scheduled_at,
         delivered_at: None,
-        status: NotificationDeliveryStatus::Scheduled,
+        status,
         channel: rule.channel,
         message: message.to_string(),
         error_message: None,
-        created_at: time::now_rfc3339(),
+        created_at: now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         cycle_key: None,
+        reviewed_at: None,
+        desktop_claimed_at: None,
+        relevance_until: Some(relevance_until),
+        event_kind: Some(event_kind),
     };
     notification_repo::insert_delivery(conn, &delivery)?;
     Ok(delivery)
+}
+
+/// Return the fixed expiry for a source event, unless a configured window ends
+/// earlier. The expiry is exclusive.
+pub fn desktop_expires_at(scheduled_at: DateTime<Utc>) -> DateTime<Utc> {
+    scheduled_at + chrono::Duration::seconds(DESKTOP_GRACE_SECONDS)
+}
+
+/// A slot is eligible at its exact start and expires at the exclusive end.
+pub fn within_desktop_window(
+    scheduled_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> bool {
+    scheduled_at <= now && now < expires_at
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NotificationSlot {
+    scheduled_at: DateTime<Utc>,
+    relevance_until: DateTime<Utc>,
+    event_kind: NotificationEventKind,
+}
+
+fn at_utc(date: NaiveDate, time: NaiveTime) -> DateTime<Utc> {
+    date.and_time(time).and_utc()
+}
+
+/// Resolve the source slot for the current applicable UTC occurrence. This
+/// deliberately does not search back across earlier dates. Overnight windows
+/// are the exception: their current morning segment belongs to yesterday's
+/// window start.
+fn rule_notification_slot(rule: &ReminderRule, now: DateTime<Utc>) -> Option<NotificationSlot> {
+    let date = now.date_naive();
+    let current_time = now.time();
+    let has_window = rule.time_window_start.is_some() || rule.time_window_end.is_some();
+
+    let bounds = match (rule.time_window_start, rule.time_window_end) {
+        (Some(start), Some(end)) if start < end => Some((at_utc(date, start), at_utc(date, end))),
+        (Some(start), Some(end)) if start > end => {
+            if current_time < end {
+                Some((at_utc(date.pred_opt()?, start), at_utc(date, end)))
+            } else if current_time >= start {
+                Some((at_utc(date, start), at_utc(date.succ_opt()?, end)))
+            } else {
+                None
+            }
+        }
+        (Some(_), Some(_)) => return None,
+        (Some(start), None) => Some((
+            at_utc(date, start),
+            at_utc(date.succ_opt()?, NaiveTime::MIN),
+        )),
+        (None, Some(end)) => Some((at_utc(date, NaiveTime::MIN), at_utc(date, end))),
+        (None, None) => None,
+    };
+
+    if let Some(preferred) = rule.preferred_time {
+        if has_window {
+            let (window_start, window_end) = bounds?;
+            if !interval_contains(rule.time_window_start, rule.time_window_end, preferred) {
+                return None;
+            }
+            let is_overnight = rule
+                .time_window_start
+                .is_some_and(|start| rule.time_window_end.is_some_and(|end| start > end));
+            let preferred_date = if is_overnight && preferred >= rule.time_window_start? {
+                window_start.date_naive()
+            } else {
+                window_end.date_naive()
+            };
+            let preferred_slot = at_utc(preferred_date, preferred);
+            if now < preferred_slot {
+                return None;
+            }
+            let expiry = desktop_expires_at(preferred_slot).min(window_end);
+            return Some(NotificationSlot {
+                scheduled_at: preferred_slot,
+                relevance_until: expiry,
+                event_kind: NotificationEventKind::PreferredSlot,
+            });
+        }
+        let preferred_slot = at_utc(date, preferred);
+        if now < preferred_slot {
+            return None;
+        }
+        return Some(NotificationSlot {
+            scheduled_at: preferred_slot,
+            relevance_until: desktop_expires_at(preferred_slot),
+            event_kind: NotificationEventKind::PreferredSlot,
+        });
+    }
+
+    let (window_start, window_end) = bounds?;
+    if now < window_start {
+        return None;
+    }
+    Some(NotificationSlot {
+        scheduled_at: window_start,
+        relevance_until: window_end,
+        event_kind: NotificationEventKind::RuleWindow,
+    })
+}
+
+fn claim_rule_slot(
+    conn: &rusqlite::Connection,
+    rule: &ReminderRule,
+    slot: NotificationSlot,
+    now: DateTime<Utc>,
+) -> Result<bool, AppError> {
+    let scheduled = slot
+        .scheduled_at
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let key = format!("rule:{}:{}:{scheduled}", rule.id, slot.event_kind.as_str());
+    notification_repo::claim_event_key(conn, &rule.workspace_id, &key, now)
 }
 
 /// Evaluate enabled reminder rules and persist at most one automatic delivery
@@ -738,6 +947,9 @@ pub fn evaluate_notification_rules_with_locale(
     let mut scheduled = Vec::new();
 
     for rule in rules {
+        if !rule.enabled || rule.max_reminders_per_day == 0 {
+            continue;
+        }
         if rule.has_delivery_today || rule.deliveries_today >= rule.max_reminders_per_day {
             continue;
         }
@@ -749,7 +961,37 @@ pub fn evaluate_notification_rules_with_locale(
             if overdue_tasks + approaching_tasks == 0 {
                 continue;
             }
-            scheduled.push(schedule_notification(
+            let source_slot = match rule_notification_slot(&rule, now) {
+                Some(slot) => slot,
+                None if rule.preferred_time.is_none()
+                    && rule.time_window_start.is_none()
+                    && rule.time_window_end.is_none() =>
+                {
+                    NotificationSlot {
+                        scheduled_at: now,
+                        relevance_until: desktop_expires_at(now),
+                        event_kind: NotificationEventKind::DeadlineSummary,
+                    }
+                }
+                None => continue,
+            };
+            let source_slot = NotificationSlot {
+                event_kind: NotificationEventKind::DeadlineSummary,
+                ..source_slot
+            };
+            if interval_contains(rule.quiet_hours_start, rule.quiet_hours_end, now.time())
+                || interval_contains(
+                    rule.quiet_hours_start,
+                    rule.quiet_hours_end,
+                    source_slot.scheduled_at.time(),
+                )
+            {
+                continue;
+            }
+            if !claim_rule_slot(&tx, &rule, source_slot, now)? {
+                continue;
+            }
+            scheduled.push(schedule_notification_in_slot(
                 &tx,
                 &rule,
                 None,
@@ -761,14 +1003,32 @@ pub fn evaluate_notification_rules_with_locale(
                     },
                     locale,
                 ),
+                source_slot.scheduled_at,
+                source_slot.relevance_until,
+                source_slot.event_kind,
                 now,
             )?);
-        } else if should_notify(&rule, now) {
-            scheduled.push(schedule_notification(
+        } else if let Some(source_slot) = rule_notification_slot(&rule, now) {
+            if interval_contains(rule.quiet_hours_start, rule.quiet_hours_end, now.time())
+                || interval_contains(
+                    rule.quiet_hours_start,
+                    rule.quiet_hours_end,
+                    source_slot.scheduled_at.time(),
+                )
+            {
+                continue;
+            }
+            if !claim_rule_slot(&tx, &rule, source_slot, now)? {
+                continue;
+            }
+            scheduled.push(schedule_notification_in_slot(
                 &tx,
                 &rule,
                 None,
                 &build_safe_message_for_locale(&rule, NotificationContext::Generic, locale),
+                source_slot.scheduled_at,
+                source_slot.relevance_until,
+                source_slot.event_kind,
                 now,
             )?);
         }
@@ -986,7 +1246,11 @@ pub fn evaluate_backup_reminders_with_locale(
             target: None,
             scheduled_at: effective_slot,
             delivered_at: None,
-            status: NotificationDeliveryStatus::Scheduled,
+            status: if now < desktop_expires_at(effective_slot) {
+                NotificationDeliveryStatus::Scheduled
+            } else {
+                NotificationDeliveryStatus::Missed
+            },
             channel: NotificationChannel::Desktop,
             message: backup_reminder_message(resolve_notification_locale(
                 &workspace.locale,
@@ -996,6 +1260,10 @@ pub fn evaluate_backup_reminders_with_locale(
             error_message: None,
             created_at: time::now_rfc3339(),
             cycle_key: Some(cycle_key),
+            reviewed_at: None,
+            desktop_claimed_at: None,
+            relevance_until: Some(desktop_expires_at(effective_slot)),
+            event_kind: Some(NotificationEventKind::BackupSlot),
         };
         notification_repo::insert_delivery(&tx, &delivery)?;
         scheduled.push(delivery);
@@ -1114,6 +1382,10 @@ pub fn snooze_delivery(
         error_message: None,
         created_at: time::now_rfc3339(),
         cycle_key: delivery.cycle_key,
+        reviewed_at: None,
+        desktop_claimed_at: None,
+        relevance_until: Some(desktop_expires_at(scheduled_at)),
+        event_kind: Some(NotificationEventKind::Snooze),
     };
     notification_repo::insert_delivery(conn, &rescheduled)?;
     Ok(rescheduled)
@@ -1136,6 +1408,104 @@ mod tests {
 
     use super::*;
     use crate::test_utils::test_conn;
+
+    #[test]
+    fn missed_status_and_event_kinds_round_trip_from_sql_values() {
+        assert_eq!(
+            "missed".parse::<NotificationDeliveryStatus>().unwrap(),
+            NotificationDeliveryStatus::Missed
+        );
+        assert_eq!(NotificationDeliveryStatus::Missed.as_str(), "missed");
+        for value in [
+            "block_start",
+            "block_boundary",
+            "block_overrun",
+            "preferred_slot",
+            "rule_window",
+            "snooze",
+            "backup_slot",
+            "deadline_summary",
+        ] {
+            let event = value.parse::<NotificationEventKind>().unwrap();
+            assert_eq!(event.as_str(), value);
+        }
+        assert!("unknown".parse::<NotificationEventKind>().is_err());
+    }
+
+    #[test]
+    fn preferred_slot_uses_the_original_inclusive_start_and_exclusive_expiry() {
+        let mut configured = rule();
+        configured.preferred_time = Some(NaiveTime::from_hms_opt(9, 0, 0).unwrap());
+        let slot = rule_notification_slot(&configured, utc_datetime_seconds(2026, 11, 3, 9, 0, 0))
+            .expect("slot is eligible at its start");
+        assert_eq!(
+            slot.scheduled_at,
+            utc_datetime_seconds(2026, 11, 3, 9, 0, 0)
+        );
+        assert_eq!(
+            slot.relevance_until,
+            utc_datetime_seconds(2026, 11, 3, 9, 2, 0)
+        );
+        assert!(!within_desktop_window(
+            slot.scheduled_at,
+            slot.relevance_until,
+            utc_datetime_seconds(2026, 11, 3, 8, 59, 59)
+        ));
+        assert!(within_desktop_window(
+            slot.scheduled_at,
+            slot.relevance_until,
+            utc_datetime_seconds(2026, 11, 3, 9, 1, 59)
+        ));
+        assert!(!within_desktop_window(
+            slot.scheduled_at,
+            slot.relevance_until,
+            utc_datetime_seconds(2026, 11, 3, 9, 2, 0)
+        ));
+        assert!(
+            rule_notification_slot(&configured, utc_datetime_seconds(2026, 11, 3, 8, 59, 59))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn window_and_overnight_slots_keep_the_source_boundaries() {
+        let mut configured = rule();
+        configured.preferred_time = None;
+        configured.time_window_start = Some(NaiveTime::from_hms_opt(9, 0, 0).unwrap());
+        configured.time_window_end = Some(NaiveTime::from_hms_opt(11, 0, 0).unwrap());
+        let regular = rule_notification_slot(&configured, utc_datetime(2026, 11, 3, 10, 45))
+            .expect("regular window slot");
+        assert_eq!(
+            regular.scheduled_at,
+            utc_datetime_seconds(2026, 11, 3, 9, 0, 0)
+        );
+        assert_eq!(
+            regular.relevance_until,
+            utc_datetime_seconds(2026, 11, 3, 11, 0, 0)
+        );
+        let expired =
+            rule_notification_slot(&configured, utc_datetime_seconds(2026, 11, 3, 11, 0, 0))
+                .expect("expired regular window remains recordable as missed");
+        assert_eq!(expired, regular);
+
+        configured.time_window_start = Some(NaiveTime::from_hms_opt(23, 0, 0).unwrap());
+        configured.time_window_end = Some(NaiveTime::from_hms_opt(2, 0, 0).unwrap());
+        let overnight =
+            rule_notification_slot(&configured, utc_datetime_seconds(2026, 11, 3, 1, 0, 0))
+                .expect("morning belongs to the prior day's window");
+        assert_eq!(
+            overnight.scheduled_at,
+            utc_datetime_seconds(2026, 11, 2, 23, 0, 0)
+        );
+        assert_eq!(
+            overnight.relevance_until,
+            utc_datetime_seconds(2026, 11, 3, 2, 0, 0)
+        );
+        assert!(
+            rule_notification_slot(&configured, utc_datetime_seconds(2026, 11, 3, 12, 0, 0))
+                .is_none()
+        );
+    }
 
     fn utc_time(hour: u32, minute: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 10, 5, hour, minute, 0)
@@ -1451,6 +1821,68 @@ mod tests {
             })
             .expect("count deliveries");
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn a_preferred_slot_found_after_its_grace_period_is_recorded_missed_once() {
+        let mut conn = test_conn();
+        conn.execute(
+            "INSERT INTO reminder_rules (
+                id, workspace_id, type, enabled, preferred_time, privacy_safe_message,
+                created_at, updated_at
+             ) VALUES ('rule-1', 'w1', 'planning', 1, '09:00', 'Plan gently',
+                       '2026-11-03T00:00:00Z', '2026-11-03T00:00:00Z')",
+            [],
+        )
+        .expect("insert reminder rule");
+        let now = utc_datetime(2026, 11, 3, 12, 0);
+
+        let first = evaluate_notification_rules(&mut conn, now).expect("evaluate late slot");
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].scheduled_at, utc_datetime(2026, 11, 3, 9, 0));
+        assert_eq!(
+            first[0].relevance_until,
+            Some(utc_datetime(2026, 11, 3, 9, 2))
+        );
+        assert_eq!(first[0].status, NotificationDeliveryStatus::Missed);
+        assert_eq!(
+            first[0].event_kind,
+            Some(NotificationEventKind::PreferredSlot)
+        );
+
+        let second = evaluate_notification_rules(&mut conn, now).expect("repeat late poll");
+        assert!(
+            second.is_empty(),
+            "a durable source slot cannot backfill twice"
+        );
+    }
+
+    #[test]
+    fn quiet_hours_at_the_source_slot_suppress_late_replay() {
+        let mut conn = test_conn();
+        conn.execute(
+            "INSERT INTO reminder_rules (
+                id, workspace_id, type, enabled, preferred_time,
+                quiet_hours_start, quiet_hours_end, privacy_safe_message,
+                created_at, updated_at
+             ) VALUES ('rule-1', 'w1', 'planning', 1, '09:00', '09:00', '10:00',
+                       'Plan gently', '2026-11-03T00:00:00Z', '2026-11-03T00:00:00Z')",
+            [],
+        )
+        .expect("insert quiet reminder rule");
+
+        let result = evaluate_notification_rules(&mut conn, utc_datetime(2026, 11, 3, 12, 0))
+            .expect("evaluate after quiet source slot");
+        assert!(result.is_empty());
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM notification_deliveries", [], |row| {
+                row.get(0)
+            })
+            .expect("count suppressed history");
+        assert_eq!(
+            count, 0,
+            "suppressed events do not enter the delivery queue"
+        );
     }
 
     #[test]
@@ -1908,6 +2340,19 @@ mod tests {
             .expect("valid UTC test datetime")
     }
 
+    fn utc_datetime_seconds(
+        year: i32,
+        month: u32,
+        day: u32,
+        hour: u32,
+        minute: u32,
+        second: u32,
+    ) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(year, month, day, hour, minute, second)
+            .single()
+            .expect("valid UTC test datetime")
+    }
+
     fn set_backup_preference(conn: &rusqlite::Connection, enabled: bool, interval_days: u32) {
         crate::domain::settings::update_backup_reminder(conn, "w1", enabled, interval_days)
             .expect("set backup preference");
@@ -2002,15 +2447,16 @@ mod tests {
         let mut conn = test_conn();
         set_backup_preference(&conn, true, 30);
 
-        // First cycle: scheduled at the next 09:00 slot, then delivered.
-        let first = evaluate_backup_reminders(&mut conn, utc_datetime(2026, 10, 5, 10, 0))
+        // First cycle: schedule at today's next 09:00 slot, then deliver within
+        // its fixed two-minute desktop relevance window.
+        let first = evaluate_backup_reminders(&mut conn, utc_datetime(2026, 10, 6, 8, 0))
             .expect("first cycle");
         assert_eq!(first.len(), 1);
         crate::repos::notification_repo::record_delivery_result(
             &conn,
             &first[0].id,
-            Some(utc_datetime(2026, 10, 6, 9, 30)),
-            utc_datetime(2026, 10, 6, 9, 30),
+            Some(utc_datetime(2026, 10, 6, 9, 1)),
+            utc_datetime(2026, 10, 6, 9, 1),
         )
         .expect("record the delivery");
 

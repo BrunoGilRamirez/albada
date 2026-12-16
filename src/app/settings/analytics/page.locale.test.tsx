@@ -2,7 +2,7 @@ import i18n from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
-import AnalyticsPage from "@/app/analytics/page";
+import AnalyticsPage from "@/app/settings/analytics/page";
 import { SUPPORTED_LOCALES, type AppLocale } from "@/lib/i18n/locale";
 import { getBlockRecurrenceAnalytics } from "@/lib/api/blockApi";
 import { ensureDefaultWorkspace } from "@/lib/api/workspaceApi";

@@ -88,6 +88,32 @@ export interface Translation {
       "fr-FR": string;
       saved: string;
     };
+    startup: {
+      label: string;
+      help: string;
+      loading: string;
+      saving: string;
+      unsupported: string;
+      loadFailed: string;
+      saveFailed: string;
+    };
+    writingSpelling: {
+      title: string;
+      help: string;
+      enabled: string;
+      primary: string;
+      additional: string;
+      available: string;
+      noAvailable: string;
+      removeAdditional: string;
+      additionalLimitWarning: string;
+      off: string;
+      loading: string;
+      unavailable: string;
+      loadFailed: string;
+      saveFailed: string;
+      saved: string;
+    };
     title: string;
     subtitle: string;
     sections: {
@@ -96,6 +122,7 @@ export interface Translation {
       availability: string;
       import: string;
       notifications: string;
+      analytics: string;
     };
     workspace: {
       label: string;
@@ -278,6 +305,7 @@ export interface Translation {
       next: string;
       pause: string;
       previous: string;
+      retry: string;
       remove: string;
       replan: string;
       restore: string;
@@ -405,6 +433,32 @@ export interface Translation {
       dictionaryAdd: string;
       dictionaryAdded: string;
       dictionaryError: string;
+      writingLanguageLabel: string;
+      additionalLanguagesLabel: string;
+      spellingOff: string;
+      spellingFindingsLabel: string;
+      applySuggestionLabel: string;
+      spellingUnavailable: string;
+      contextMenu: {
+        aria: string;
+        cut: string;
+        copy: string;
+        paste: string;
+        selectAll: string;
+        bold: string;
+        italic: string;
+        link: string;
+        list: string;
+        heading: string;
+        headingShortcutBold: string;
+        headingShortcutItalic: string;
+        headingShortcutLink: string;
+        clipboardError: string;
+        corrections: string;
+        addWord: string;
+        writingLanguage: string;
+        spellingOff: string;
+      };
     };
     export: {
       format: string;
@@ -739,6 +793,7 @@ export interface Translation {
     };
   };
   analytics: {
+    backToSettings: string;
     title: string;
     subtitle: string;
     range: {
@@ -1125,6 +1180,7 @@ export interface Translation {
       snoozed: string;
       dismissed: string;
       failed: string;
+      missed: string;
     };
     rule: {
       formAria: string;

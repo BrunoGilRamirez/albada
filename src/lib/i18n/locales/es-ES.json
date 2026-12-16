@@ -10,6 +10,32 @@
       "fr-FR": "Français (France)",
       "saved": "Preferencia de idioma guardada. La aplicación ahora usa {{language}}."
     },
+    "startup": {
+      "label": "Iniciar Albada al iniciar sesión en Windows",
+      "help": "Controla el inicio automático de Albada para esta cuenta de Windows.",
+      "loading": "Comprobando el inicio de Windows…",
+      "saving": "Actualizando el inicio de Windows…",
+      "unsupported": "El inicio está disponible en la aplicación instalada para Windows.",
+      "loadFailed": "No se pudo comprobar el inicio de Windows.",
+      "saveFailed": "No se pudo actualizar el inicio de Windows."
+    },
+    "writingSpelling": {
+      "title": "Idioma de escritura y ortografía",
+      "help": "Elige los diccionarios para revisar borradores Markdown. El texto permanece en este equipo y no se guarda con esta preferencia.",
+      "enabled": "Revisar ortografía en borradores Markdown",
+      "primary": "Idioma principal de escritura",
+      "additional": "Diccionarios adicionales",
+      "available": "Idiomas disponibles",
+      "noAvailable": "No hay más idiomas disponibles.",
+      "removeAdditional": "Quitar {{language}}",
+      "additionalLimitWarning": "Puedes elegir hasta tres diccionarios adicionales. Quita uno antes de agregar otro.",
+      "off": "Ortografía desactivada",
+      "loading": "Cargando idiomas de escritura…",
+      "unavailable": "Un diccionario guardado no está instalado. Puedes seguir editando el texto.",
+      "loadFailed": "No se pudieron cargar los idiomas de Windows.",
+      "saveFailed": "No se pudo guardar la preferencia de idioma.",
+      "saved": "Preferencia de idioma guardada."
+    },
     "title": "Configuración",
     "subtitle": "Preferencias del espacio de trabajo, tareas archivadas y copias de seguridad.",
     "sections": {
@@ -17,7 +43,8 @@
       "commitments": "Compromisos fijos",
       "availability": "Disponibilidad",
       "import": "Importación heredada",
-      "notifications": "Notificaciones"
+      "notifications": "Notificaciones",
+      "analytics": "Analíticas"
     },
     "workspace": {
       "label": "Espacio de trabajo",
@@ -209,7 +236,8 @@
       "skip": "Omitir",
       "snooze": "Posponer",
       "start": "Iniciar",
-      "viewProgressDetails": "Ver detalles del progreso"
+      "viewProgressDetails": "Ver detalles del progreso",
+      "retry": "Reintentar"
     },
     "fields": {
       "priority": "Prioridad",
@@ -326,7 +354,33 @@
       "viewPreview": "Solo vista previa",
       "dictionaryAdd": "Añadir al diccionario de Windows",
       "dictionaryAdded": "Añadida al diccionario de Windows",
-      "dictionaryError": "No se pudo actualizar el diccionario de Windows"
+      "dictionaryError": "No se pudo actualizar el diccionario de Windows",
+      "writingLanguageLabel": "Idioma de escritura",
+      "additionalLanguagesLabel": "Diccionarios adicionales",
+      "spellingOff": "Ortografía desactivada",
+      "spellingFindingsLabel": "Sugerencias ortográficas",
+      "applySuggestionLabel": "Aplicar sugerencia",
+      "spellingUnavailable": "La ortografía de Windows no está disponible",
+      "contextMenu": {
+        "aria": "Acciones del editor Markdown",
+        "cut": "Cortar",
+        "copy": "Copiar",
+        "paste": "Pegar",
+        "selectAll": "Seleccionar todo",
+        "bold": "Negrita",
+        "italic": "Cursiva",
+        "link": "Enlace",
+        "list": "Lista",
+        "heading": "Encabezado",
+        "headingShortcutBold": "Ctrl+B",
+        "headingShortcutItalic": "Ctrl+I",
+        "headingShortcutLink": "Ctrl+K",
+        "clipboardError": "No se pudo acceder al portapapeles",
+        "corrections": "Correcciones",
+        "addWord": "Añadir al diccionario",
+        "writingLanguage": "Idioma de escritura",
+        "spellingOff": "Desactivada"
+      }
     },
     "export": {
       "format": "Formato",
@@ -661,6 +715,7 @@
     }
   },
   "analytics": {
+    "backToSettings": "Volver a Configuración",
     "title": "Analítica de hábitos",
     "subtitle": "Historial de solo lectura de tus rutinas recurrentes.",
     "range": {
@@ -1047,7 +1102,8 @@
       "delivered": "Entregada",
       "snoozed": "Pospuesta",
       "dismissed": "Descartada",
-      "failed": "Fallida"
+      "failed": "Fallida",
+      "missed": "Perdida"
     },
     "rule": {
       "formAria": "Ajustes del recordatorio de {{type}}",

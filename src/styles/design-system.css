@@ -1051,6 +1051,14 @@
     box-shadow: inset 0 0 0 1px var(--color-joi-danger-fg);
   }
 
+  .markdown-spelling-highlight {
+    text-decoration-line: underline;
+    text-decoration-style: wavy;
+    text-decoration-color: var(--color-joi-danger-fg);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+  }
+
   .joi-field__help {
     font-size: 0.75rem; /* text-xs */
     line-height: 1rem;

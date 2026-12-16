@@ -1,5 +1,5 @@
 import { Suspense, lazy, type ComponentType } from "react";
-import { RouterProvider, createBrowserRouter } from "react-router";
+import { Navigate, RouterProvider, createBrowserRouter, useLocation } from "react-router";
 import Layout from "./app/layout";
 import { RouteErrorElement } from "./components/ErrorBoundary";
 import PageSkeleton from "./components/navigation/PageSkeleton";
@@ -33,6 +33,11 @@ function lazyRoute(loader: () => Promise<{ default: ComponentType }>) {
   );
 }
 
+function LegacyAnalyticsRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: "/settings/analytics", search, hash }} replace />;
+}
+
 const router = createBrowserRouter([
   {
     path: "/",
@@ -40,7 +45,7 @@ const router = createBrowserRouter([
     errorElement: <RouteErrorElement />,
     children: [
       { index: true, element: lazyRoute(() => todayRoute) },
-      { path: "analytics", element: lazyRoute(() => import("./app/analytics/page")) },
+      { path: "analytics", element: <LegacyAnalyticsRedirect /> },
       { path: "projects", element: lazyRoute(() => import("./app/projects/page")) },
       { path: "projects/new", element: lazyRoute(() => import("./app/projects/new/page")) },
       { path: "projects/:id", element: lazyRoute(() => import("./app/projects/[id]/page")) },
@@ -104,6 +109,10 @@ const router = createBrowserRouter([
       {
         path: "settings/notifications",
         element: lazyRoute(() => import("./app/settings/notifications/page")),
+      },
+      {
+        path: "settings/analytics",
+        element: lazyRoute(() => import("./app/settings/analytics/page")),
       },
     ],
   },

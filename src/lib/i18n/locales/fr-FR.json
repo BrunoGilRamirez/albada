@@ -10,6 +10,32 @@
       "fr-FR": "Français (France)",
       "saved": "Préférence de langue enregistrée. L'application utilise désormais {{language}}."
     },
+    "startup": {
+      "label": "Lancer Albada à l’ouverture de session Windows",
+      "help": "Contrôle le démarrage automatique d’Albada pour ce compte Windows.",
+      "loading": "Vérification du démarrage Windows…",
+      "saving": "Mise à jour du démarrage Windows…",
+      "unsupported": "Le démarrage est disponible dans l’application Windows installée.",
+      "loadFailed": "Impossible de vérifier le démarrage Windows.",
+      "saveFailed": "Impossible de mettre à jour le démarrage Windows."
+    },
+    "writingSpelling": {
+      "title": "Langue d’écriture et orthographe",
+      "help": "Choisissez les dictionnaires pour vérifier les brouillons Markdown. Le texte reste sur cet appareil et n’est pas enregistré avec cette préférence.",
+      "enabled": "Vérifier l’orthographe des brouillons Markdown",
+      "primary": "Langue d’écriture principale",
+      "additional": "Dictionnaires supplémentaires",
+      "available": "Langues disponibles",
+      "noAvailable": "Aucune autre langue n’est disponible.",
+      "removeAdditional": "Supprimer {{language}}",
+      "additionalLimitWarning": "Vous pouvez choisir jusqu’à trois dictionnaires supplémentaires. Supprimez-en un avant d’en ajouter un autre.",
+      "off": "Vérification orthographique désactivée",
+      "loading": "Chargement des langues d’écriture…",
+      "unavailable": "Un dictionnaire enregistré n’est pas installé. Le texte reste modifiable.",
+      "loadFailed": "Impossible de charger les langues Windows.",
+      "saveFailed": "Impossible d’enregistrer la langue d’écriture.",
+      "saved": "Préférence de langue enregistrée."
+    },
     "title": "Paramètres",
     "subtitle": "Préférences de l'espace de travail, tâches archivées et sauvegardes.",
     "sections": {
@@ -17,7 +43,8 @@
       "commitments": "Engagements fixes",
       "availability": "Disponibilité",
       "import": "Importation héritée",
-      "notifications": "Notifications"
+      "notifications": "Notifications",
+      "analytics": "Analyses"
     },
     "workspace": {
       "label": "Espace de travail",
@@ -209,7 +236,8 @@
       "skip": "Passer",
       "snooze": "Reporter",
       "start": "Démarrer",
-      "viewProgressDetails": "Voir les détails de progression"
+      "viewProgressDetails": "Voir les détails de progression",
+      "retry": "Réessayer"
     },
     "fields": {
       "priority": "Priorité",
@@ -326,7 +354,33 @@
       "viewPreview": "Aperçu seul",
       "dictionaryAdd": "Ajouter au dictionnaire Windows",
       "dictionaryAdded": "Ajouté au dictionnaire Windows",
-      "dictionaryError": "Impossible de mettre à jour le dictionnaire Windows"
+      "dictionaryError": "Impossible de mettre à jour le dictionnaire Windows",
+      "writingLanguageLabel": "Langue d’écriture",
+      "additionalLanguagesLabel": "Dictionnaires supplémentaires",
+      "spellingOff": "Orthographe désactivée",
+      "spellingFindingsLabel": "Suggestions orthographiques",
+      "applySuggestionLabel": "Appliquer la suggestion",
+      "spellingUnavailable": "La correction Windows est indisponible",
+      "contextMenu": {
+        "aria": "Actions de l’éditeur Markdown",
+        "cut": "Couper",
+        "copy": "Copier",
+        "paste": "Coller",
+        "selectAll": "Tout sélectionner",
+        "bold": "Gras",
+        "italic": "Italique",
+        "link": "Lien",
+        "list": "Liste",
+        "heading": "Titre",
+        "headingShortcutBold": "Ctrl+B",
+        "headingShortcutItalic": "Ctrl+I",
+        "headingShortcutLink": "Ctrl+K",
+        "clipboardError": "Impossible d’accéder au presse-papiers",
+        "corrections": "Corrections",
+        "addWord": "Ajouter au dictionnaire",
+        "writingLanguage": "Langue d’écriture",
+        "spellingOff": "Désactivée"
+      }
     },
     "export": {
       "format": "Format",
@@ -661,6 +715,7 @@
     }
   },
   "analytics": {
+    "backToSettings": "Retour aux paramètres",
     "title": "Analyse des habitudes",
     "subtitle": "Historique en lecture seule de vos routines récurrentes.",
     "range": {
@@ -1047,7 +1102,8 @@
       "delivered": "Distribuée",
       "snoozed": "Reportée",
       "dismissed": "Ignorée",
-      "failed": "Échouée"
+      "failed": "Échouée",
+      "missed": "Manquée"
     },
     "rule": {
       "formAria": "Paramètres du rappel {{type}}",

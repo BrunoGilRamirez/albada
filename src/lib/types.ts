@@ -295,6 +295,12 @@ export interface BackupReminderPreference {
   last_successful_backup_at: string | null;
 }
 
+export interface WritingSpellingPreference {
+  enabled: boolean;
+  primary: string;
+  additional: string[];
+}
+
 export const DAILY_PLAN_STATUSES = [
   "not_started",
   "planning",
@@ -1039,9 +1045,19 @@ export const NOTIFICATION_DELIVERY_STATUSES = [
   "snoozed",
   "dismissed",
   "failed",
+  "missed",
 ] as const;
 export type NotificationDeliveryStatus = (typeof NOTIFICATION_DELIVERY_STATUSES)[number];
 export type NotificationDeliveryKind = "reminder_rule" | "backup" | "block";
+export type NotificationEventKind =
+  | "block_start"
+  | "block_boundary"
+  | "block_overrun"
+  | "preferred_slot"
+  | "rule_window"
+  | "snooze"
+  | "backup_slot"
+  | "deadline_summary";
 
 export interface ReminderRule {
   id: string;
@@ -1096,6 +1112,10 @@ export interface NotificationDelivery {
   error_message: string | null;
   created_at: string;
   cycle_key: string | null;
+  reviewed_at: string | null;
+  desktop_claimed_at: string | null;
+  relevance_until: string | null;
+  event_kind: NotificationEventKind | null;
 }
 
 export const NOTIFICATION_DELIVERY_STATUS_LABELS: Record<NotificationDeliveryStatus, string> = {
@@ -1104,6 +1124,7 @@ export const NOTIFICATION_DELIVERY_STATUS_LABELS: Record<NotificationDeliverySta
   snoozed: "Snoozed",
   dismissed: "Dismissed",
   failed: "Failed",
+  missed: "Missed",
 };
 
 export const REMINDER_TYPE_LABELS: Record<ReminderType, string> = {
