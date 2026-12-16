@@ -42,6 +42,29 @@ This produces the Windows installer bundles (NSIS and MSI) under
 `src-tauri/target/release/bundle/`. Alpha installers are not code-signed, so
 Windows may show an untrusted-publisher warning during installation.
 
+## Android 0.2.0 target
+
+Follow the [Android build plan](todo/features/android-optimization/ph_01-android-build.md)
+for integration prerequisites. The preview is a debug build. Record reproducible
+candidate commands here when the Android wrapper lands on the integrated branch.
+
+## Windows Startup (0.2.0 feature branch)
+
+On the first eligible launch of an installed Windows build, Albada registers
+itself to start for the current Windows account. Change this preference in
+**Settings → Start Albada when I sign in to Windows**. The setting reports the
+current-user startup registration; Windows policy can still block an app at
+sign-in. Development and loose binaries do not create startup registrations.
+
+Both installer bundles are configured to remove only Albada's current-user
+`Run` value on a full uninstall and preserve it during upgrades. MSI cleanup
+runs in the account performing the uninstall; uninstalling from a different
+account does not edit another user's startup hive. The initialization marker is application-local
+data, separate from the workspace database. A reinstall that retains this data
+keeps the user's previous startup choice rather than applying the first-launch
+default again. NSIS offers the installer option to remove application data;
+choosing it also removes that marker.
+
 ## Quality Checks
 
 Frontend (ESLint flat config, Prettier, TypeScript, Vitest):

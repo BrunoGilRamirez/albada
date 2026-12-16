@@ -5,6 +5,9 @@ Windows. It turns meaningful goals into manageable actions without becoming a
 Jira clone or a rigid hourly calendar. All data stays on your machine: no
 accounts, no synchronization, no telemetry, and no network services.
 
+The [0.2.0 roadmap](docs/todo/v0.2.0/README.md) targets Windows and Android.
+Android remains in development. Each installation keeps its own local data.
+
 > **Status: early alpha.** Albada 0.1.0 is a single-user desktop MVP. The
 > application is usable day to day, but alpha builds are distributed on a
 > best-effort basis with no support guarantee. See [SECURITY.md](./SECURITY.md)
